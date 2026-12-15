@@ -78,7 +78,12 @@ function captureFrame(url) {
         const c = document.createElement('canvas');
         c.width = w; c.height = h;
         c.getContext('2d').drawImage(v, 0, 0, w, h);
-        return c.toDataURL('image/jpeg', 0.72);
+        return {
+          dataUrl: c.toDataURL('image/jpeg', 0.72),
+          width: v.videoWidth,
+          height: v.videoHeight,
+          duration: Number.isFinite(v.duration) ? v.duration : 0,
+        };
       } catch (_) {
         return null;
       }
@@ -109,9 +114,9 @@ function captureFrame(url) {
     v.onloadeddata = () => tryNext();
     v.onseeked = () => {
       const bright = frameBrightness(v);
-      const data = grab();
-      if (data && (!fallback || bright > 12)) fallback = data;
-      if (bright > 12) { finish(data); return; }
+      const shot = grab();
+      if (shot && (!fallback || bright > 12)) fallback = shot;
+      if (bright > 12) { finish(shot); return; }
       tryNext();
     };
 
@@ -124,10 +129,10 @@ function pumpThumbs() {
   while (thumbRunning < THUMB_CONCURRENCY && thumbQueue.length) {
     const job = thumbQueue.shift();
     thumbRunning++;
-    captureFrame(job.url).then((dataUrl) => {
-      thumbCache.set(job.id, dataUrl);
+    captureFrame(job.url).then((shot) => {
+      thumbCache.set(job.id, shot);
       thumbRunning--;
-      job.resolve(dataUrl);
+      job.resolve(shot);
       pumpThumbs();
     });
   }
@@ -139,6 +144,17 @@ function getVideoThumb(id, url) {
     thumbQueue.push({ id, url, resolve });
     pumpThumbs();
   });
+}
+
+// 12:34 style, or 1:02:03 for over an hour.
+function formatDuration(sec) {
+  if (!sec || !isFinite(sec)) return '';
+  const s = Math.round(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  return (h ? h + ':' : '') + mm + ':' + String(r).padStart(2, '0');
 }
 
 function tagNames(item) {
@@ -185,6 +201,7 @@ function renderGrid() {
     const card = document.createElement('article');
     card.className = 'card';
     card.tabIndex = 0;
+    card.dataset.id = String(item.id);
     card.onclick = () => openDetail(item);
     card.onkeydown = (e) => { if (e.key === 'Enter') openDetail(item); };
 
@@ -197,20 +214,26 @@ function renderGrid() {
       // back to a plain <video> element if the capture fails.
       const id = fileId(ref);
       const cached = thumbCache.get(id);
-      if (cached) {
+      const showShot = (shot) => {
         const img = document.createElement('img');
-        img.src = cached;
+        img.src = shot.dataUrl;
         img.alt = item.title || '';
+        thumb.textContent = '';
         thumb.appendChild(img);
+        if (shot.duration) {
+          const d = document.createElement('span');
+          d.className = 'duration';
+          d.textContent = formatDuration(shot.duration);
+          thumb.appendChild(d);
+        }
+      };
+      if (cached) {
+        showShot(cached);
       } else {
         thumb.textContent = '…';
-        getVideoThumb(id, cover).then((dataUrl) => {
-          if (dataUrl) {
-            const img = document.createElement('img');
-            img.src = dataUrl;
-            img.alt = item.title || '';
-            thumb.textContent = '';
-            thumb.appendChild(img);
+        getVideoThumb(id, cover).then((shot) => {
+          if (shot) {
+            showShot(shot);
           } else {
             const vid = document.createElement('video');
             vid.src = cover;
@@ -261,10 +284,19 @@ function renderGrid() {
   }
 }
 
+let detailIndex = -1;   // index into the currently visible list
+
+function visibleItems() {
+  return state.items.filter(matches);
+}
+
 function openDetail(item) {
   const dlg = $('#detail');
   const body = $('#detail-body');
   body.innerHTML = '';
+
+  const list = visibleItems();
+  detailIndex = list.findIndex((i) => i.id === item.id);
 
   const h2 = document.createElement('h2');
   h2.textContent = item.title || '(未命名)';
@@ -303,8 +335,38 @@ function openDetail(item) {
     body.appendChild(p);
   }
 
+  // Prev / next, like Telegram's media viewer.
+  const nav = document.createElement('div');
+  nav.className = 'detail-nav';
+  const prev = document.createElement('button');
+  prev.className = 'nav-btn';
+  prev.textContent = '‹ 上一张';
+  prev.disabled = detailIndex <= 0;
+  prev.onclick = () => stepDetail(-1);
+  const next = document.createElement('button');
+  next.className = 'nav-btn';
+  next.textContent = '下一张 ›';
+  next.disabled = detailIndex < 0 || detailIndex >= list.length - 1;
+  next.onclick = () => stepDetail(1);
+  nav.append(prev, next);
+  body.appendChild(nav);
+
   dlg.showModal();
 }
+
+function stepDetail(delta) {
+  const list = visibleItems();
+  const i = detailIndex + delta;
+  if (i < 0 || i >= list.length) return;
+  openDetail(list[i]);
+}
+
+document.addEventListener('keydown', (e) => {
+  const dlg = $('#detail');
+  if (!dlg.open) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); stepDetail(-1); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); stepDetail(1); }
+});
 
 function render() {
   renderTags();
