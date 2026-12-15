@@ -65,10 +65,11 @@ fill SECRET 32
 fill DB_PASSWORD 24
 chmod 600 .env
 
-if grep -q 'CHANGE_ME' .env; then
+# Only look at real KEY=VALUE lines; comments mention CHANGE_ME as documentation.
+if grep -qE '^[A-Z0-9_]+=(CHANGE_ME|your-|you@example\.com)' .env; then
   echo
   echo "!! .env still has placeholders. Edit these before starting:"
-  grep -n 'CHANGE_ME' .env
+  grep -nE '^[A-Z0-9_]+=(CHANGE_ME|your-|you@example\.com)' .env
   echo "   nano .env    then re-run: bash setup.sh"
   exit 1
 fi
