@@ -37,6 +37,19 @@ const thumbQueue = [];          // pending { id, url, resolve }
 let thumbRunning = 0;
 const THUMB_CONCURRENCY = 2;
 
+// Mean brightness of a 32x32 downscale, 0-255. Used to reject a frame that is
+// still black because the decoder has not painted anything yet.
+function frameBrightness(v) {
+  const c = document.createElement('canvas');
+  c.width = 32; c.height = 32;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(v, 0, 0, 32, 32);
+  const d = ctx.getImageData(0, 0, 32, 32).data;
+  let sum = 0;
+  for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+  return sum / (32 * 32 * 3);
+}
+
 function captureFrame(url) {
   return new Promise((resolve) => {
     const v = document.createElement('video');
@@ -45,33 +58,64 @@ function captureFrame(url) {
     v.preload = 'auto';
     v.crossOrigin = 'anonymous';
     let done = false;
+    let timer = null;
+    let fallback = null;   // first frame captured, even if dark
+
     const finish = (result) => {
       if (done) return;
       done = true;
+      clearTimeout(timer);
+      v.onloadeddata = v.onseeked = v.onerror = null;
       v.removeAttribute('src');
       v.load();
       resolve(result);
     };
-    const timer = setTimeout(() => finish(null), 8000);
-    v.onerror = () => { clearTimeout(timer); finish(null); };
-    v.onloadeddata = () => {
-      // Seek a little in so we do not grab a black first frame.
-      const target = Math.min(0.5, (v.duration || 1) * 0.1);
-      try { v.currentTime = target; } catch (_) { clearTimeout(timer); finish(null); }
-    };
-    v.onseeked = () => {
-      clearTimeout(timer);
+
+    const grab = () => {
       try {
         const w = 480;
         const h = Math.max(1, Math.round(w * (v.videoHeight / v.videoWidth)));
         const c = document.createElement('canvas');
         c.width = w; c.height = h;
         c.getContext('2d').drawImage(v, 0, 0, w, h);
-        finish(c.toDataURL('image/jpeg', 0.72));
+        return c.toDataURL('image/jpeg', 0.72);
       } catch (_) {
-        finish(null);
+        return null;
       }
     };
+
+    // Try a few timestamps; a clip often fades in from black, and the decoder
+    // can paint an empty frame right after `loadeddata`.
+    const targets = () => {
+      const d = v.duration || 1;
+      return [0.5, 1.5, 3, 0.1, Math.min(d * 0.25, 5)].filter((t) => t < d);
+    };
+    let idx = 0;
+
+    const tryNext = () => {
+      if (done) return;
+      const list = targets();
+      if (idx >= list.length) {
+        finish(fallback);
+        return;
+      }
+      const t = list[idx++];
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(fallback), 4000);
+      try { v.currentTime = t; } catch (_) { finish(fallback); }
+    };
+
+    v.onerror = () => finish(fallback);
+    v.onloadeddata = () => tryNext();
+    v.onseeked = () => {
+      const bright = frameBrightness(v);
+      const data = grab();
+      if (data && (!fallback || bright > 12)) fallback = data;
+      if (bright > 12) { finish(data); return; }
+      tryNext();
+    };
+
+    timer = setTimeout(() => finish(fallback), 12000);
     v.src = url;
   });
 }
