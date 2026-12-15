@@ -19,6 +19,15 @@ function assetUrl(id, width) {
   return `${API}/assets/${id}${width ? `?width=${width}&fit=cover` : ''}`;
 }
 
+// cover/file come back as { id, type, filename_download } (expanded in init()).
+function fileId(ref) {
+  return ref && typeof ref === 'object' ? ref.id : ref;
+}
+
+function isVideoRef(ref) {
+  return !!(ref && typeof ref === 'object' && /^video\//.test(ref.type || ''));
+}
+
 function tagNames(item) {
   return (item.tags || []).map((t) => t.tags_id && t.tags_id.name).filter(Boolean);
 }
@@ -68,8 +77,20 @@ function renderGrid() {
 
     const thumb = document.createElement('div');
     thumb.className = 'thumb';
-    const cover = assetUrl(item.cover || item.file, 480);
-    if (cover) {
+    const ref = item.cover || item.file;
+    const cover = assetUrl(fileId(ref), 480);
+    if (cover && isVideoRef(ref)) {
+      // Video: show the first frame as a silent, non-interactive preview.
+      const vid = document.createElement('video');
+      vid.src = cover;
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = 'metadata';
+      vid.className = 'thumb-video';
+      vid.onloadeddata = () => { try { vid.currentTime = 0.1; } catch (_) {} };
+      vid.onerror = () => { vid.remove(); thumb.textContent = '无预览'; };
+      thumb.appendChild(vid);
+    } else if (cover) {
       const img = document.createElement('img');
       img.src = cover;
       img.loading = 'lazy';
@@ -114,14 +135,14 @@ function openDetail(item) {
   h2.textContent = item.title || '(未命名)';
   body.appendChild(h2);
 
-  const fileId = item.file || item.cover;
-  if (fileId) {
-    const url = assetUrl(fileId);
-    const isVideo = /\.(mp4|webm|mov|m4v)$/i.test(item.file ? (item.file.filename_download || '') : '');
+  const ref = item.file || item.cover;
+  if (ref) {
+    const url = assetUrl(fileId(ref));
+    const isVideo = isVideoRef(ref);
     const el = document.createElement(isVideo ? 'video' : 'img');
     el.className = 'media';
     el.src = url;
-    if (isVideo) { el.controls = true; }
+    if (isVideo) { el.controls = true; el.preload = 'metadata'; }
     body.appendChild(el);
   }
 
@@ -158,7 +179,7 @@ function render() {
 async function init() {
   try {
     const [items, tags] = await Promise.all([
-      getJSON('/items/items?fields=id,title,rating,notes,date_added,cover,file,tags.tags_id.name&sort=-date_added&limit=200'),
+      getJSON('/items/items?fields=id,title,rating,notes,date_added,cover.id,cover.type,cover.filename_download,file.id,file.type,file.filename_download,tags.tags_id.name&sort=-date_added&limit=200'),
       getJSON('/items/tags?fields=id,name&sort=name&limit=200'),
     ]);
     state.items = items || [];
