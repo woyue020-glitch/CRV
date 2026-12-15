@@ -236,12 +236,21 @@ function renderGrid() {
 
     if (item.thumb) {
       // Server-generated poster (thumbs.sh), stored in R2. No decoding here.
-      // The <img> is only given its src when the card nears the viewport.
+      // A tiny blurred copy (LQIP) shows immediately; the full poster replaces
+      // it when the card nears the viewport.
+      const lqip = document.createElement('img');
+      lqip.className = 'lqip';
+      lqip.src = assetUrl(fileId(item.thumb), 32);
+      lqip.alt = '';
+      lqip.onerror = () => lqip.remove();
+      thumb.appendChild(lqip);
+
       observeThumb(thumb, () => {
         const img = document.createElement('img');
         img.src = assetUrl(fileId(item.thumb), 480);
         img.alt = item.title || '';
-        img.onerror = () => { img.remove(); thumb.textContent = '无预览'; };
+        img.onload = () => lqip.classList.add('hidden');
+        img.onerror = () => { img.remove(); lqip.remove(); thumb.textContent = '无预览'; };
         thumb.appendChild(img);
       });
       showDuration(item.duration);
@@ -369,6 +378,34 @@ function openDetail(item) {
     body.appendChild(p);
   }
 
+  // Download + share link, like Telegram's media viewer.
+  const actions = document.createElement('div');
+  actions.className = 'detail-actions';
+  if (ref) {
+    const dl = document.createElement('a');
+    dl.className = 'nav-btn';
+    dl.textContent = '下载';
+    dl.href = assetUrl(fileId(ref)) + '?download';
+    dl.setAttribute('download', '');
+    actions.appendChild(dl);
+  }
+  const share = document.createElement('button');
+  share.className = 'nav-btn';
+  share.textContent = '复制链接';
+  share.onclick = async () => {
+    const url = location.origin + location.pathname + '?item=' + encodeURIComponent(item.id);
+    try {
+      await navigator.clipboard.writeText(url);
+      share.textContent = '已复制';
+    } catch (_) {
+      // Clipboard API needs a secure context / permission; fall back to a prompt.
+      window.prompt('复制这个链接：', url);
+    }
+    setTimeout(() => { share.textContent = '复制链接'; }, 1500);
+  };
+  actions.appendChild(share);
+  body.appendChild(actions);
+
   // Prev / next, like Telegram's media viewer.
   const nav = document.createElement('div');
   nav.className = 'detail-nav';
@@ -416,6 +453,13 @@ async function init() {
     state.items = items || [];
     state.tags = tags || [];
     render();
+
+    // Deep link: /gallery/?item=<id> opens that item straight away.
+    const wanted = new URLSearchParams(location.search).get('item');
+    if (wanted) {
+      const hit = state.items.find((i) => String(i.id) === wanted);
+      if (hit) openDetail(hit);
+    }
   } catch (err) {
     $('#grid').innerHTML = `<p class="empty">加载失败：${err.message}</p>`;
   }
