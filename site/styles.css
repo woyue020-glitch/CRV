@@ -176,6 +176,17 @@ body {
   margin-top: 16px;
 }
 .detail-actions .nav-btn { text-decoration: none; display: inline-block; }
+.detail-actions { flex-wrap: wrap; align-items: center; }
+.share-url {
+  flex: 1 1 100%;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  font-family: ui-monospace, monospace;
+}
 
 .detail-nav {
   display: flex;

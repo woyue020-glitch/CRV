@@ -394,14 +394,37 @@ function openDetail(item) {
   share.textContent = '复制链接';
   share.onclick = async () => {
     const url = location.origin + location.pathname + '?item=' + encodeURIComponent(item.id);
+    let ok = false;
     try {
       await navigator.clipboard.writeText(url);
-      share.textContent = '已复制';
+      ok = true;
     } catch (_) {
-      // Clipboard API needs a secure context / permission; fall back to a prompt.
-      window.prompt('复制这个链接：', url);
+      // Clipboard API needs a secure context / permission. Fall back to a
+      // hidden textarea + execCommand, which still works in most browsers.
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch (_) { ok = false; }
     }
-    setTimeout(() => { share.textContent = '复制链接'; }, 1500);
+    if (ok) {
+      share.textContent = '已复制';
+      setTimeout(() => { share.textContent = '复制链接'; }, 1500);
+    } else {
+      // Last resort: show the link so it can be selected and copied by hand.
+      const box = document.createElement('input');
+      box.className = 'share-url';
+      box.value = url;
+      box.readOnly = true;
+      box.onclick = () => box.select();
+      actions.appendChild(box);
+      box.select();
+    }
   };
   actions.appendChild(share);
   body.appendChild(actions);
