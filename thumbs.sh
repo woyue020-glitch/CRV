@@ -38,7 +38,7 @@ else
   FILTER="&filter[thumb][_null]=true"
 fi
 
-ITEMS="$(curl -g -fsS "$PUBLIC_URL/items/items?fields=id,file.id,file.type,file.filename_download$FILTER&limit=500" \
+ITEMS="$(curl -g -fsS "$PUBLIC_URL/items/items?fields=id,file.id,file.type,file.filename_download,thumb$FILTER&limit=500" \
   -H "Authorization: Bearer $ADMIN_TOKEN")"
 
 echo "$ITEMS" | python3 -c '
@@ -47,8 +47,8 @@ data = json.load(sys.stdin)["data"]
 for it in data:
     f = it.get("file")
     if isinstance(f, dict) and (f.get("type") or "").startswith("video/"):
-        print(it["id"], f["id"])
-' | while read -r ITEM_ID FILE_ID; do
+        print(it["id"], f["id"], it.get("thumb") or "-")
+' | while read -r ITEM_ID FILE_ID OLD_THUMB; do
   echo "== item $ITEM_ID (file $FILE_ID)"
 
   # Duration via ffprobe (seconds, float). </dev/null so ffmpeg/ffprobe never
@@ -86,6 +86,13 @@ for it in data:
     -H "Authorization: Bearer $ADMIN_TOKEN" \
     -H 'Content-Type: application/json' \
     -d "{\"thumb\":\"$THUMB_ID\",\"duration\":$DUR_JSON}" >/dev/null
+
+  # --force replaces an existing poster; drop the old file so it does not
+  # linger in R2 as an orphan.
+  if [ "$OLD_THUMB" != "-" ] && [ "$OLD_THUMB" != "$THUMB_ID" ]; then
+    curl -fsS -X DELETE "$PUBLIC_URL/files/$OLD_THUMB" \
+      -H "Authorization: Bearer $ADMIN_TOKEN" >/dev/null || true
+  fi
 
   echo "   thumb $THUMB_ID, duration ${DUR_JSON}s"
 done
