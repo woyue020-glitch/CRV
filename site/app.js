@@ -40,14 +40,18 @@ const THUMB_CONCURRENCY = 2;
 // Mean brightness of a 32x32 downscale, 0-255. Used to reject a frame that is
 // still black because the decoder has not painted anything yet.
 function frameBrightness(v) {
-  const c = document.createElement('canvas');
-  c.width = 32; c.height = 32;
-  const ctx = c.getContext('2d');
-  ctx.drawImage(v, 0, 0, 32, 32);
-  const d = ctx.getImageData(0, 0, 32, 32).data;
-  let sum = 0;
-  for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
-  return sum / (32 * 32 * 3);
+  try {
+    const c = document.createElement('canvas');
+    c.width = 32; c.height = 32;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(v, 0, 0, 32, 32);
+    const d = ctx.getImageData(0, 0, 32, 32).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+    return sum / (32 * 32 * 3);
+  } catch (_) {
+    return null;
+  }
 }
 
 function captureFrame(url) {
@@ -72,6 +76,7 @@ function captureFrame(url) {
     };
 
     const grab = () => {
+      if (!v.videoWidth || !v.videoHeight) return null;
       try {
         const w = 480;
         const h = Math.max(1, Math.round(w * (v.videoHeight / v.videoWidth)));
@@ -112,6 +117,7 @@ function captureFrame(url) {
     v.onloadeddata = () => tryNext();
     v.onseeked = () => {
       const bright = frameBrightness(v);
+      if (bright === null) { finish(fallback); return; }
       const shot = grab();
       if (shot && (!fallback || bright > 12)) fallback = shot;
       if (bright > 12) { finish(shot); return; }
@@ -142,6 +148,12 @@ function getVideoThumb(id, url) {
     thumbQueue.push({ id, url, resolve });
     pumpThumbs();
   });
+}
+
+function clearThumbQueue() {
+  while (thumbQueue.length) {
+    thumbQueue.shift().resolve(null);
+  }
 }
 
 // 12:34 style, or 1:02:03 for over an hour.
@@ -225,6 +237,8 @@ function addThumbImg(thumb, src, alt, onLoad, onError) {
 
 function renderGrid() {
   const grid = $('#grid');
+  thumbObserver.disconnect();
+  clearThumbQueue();
   grid.innerHTML = '';
   const visible = state.items.filter(matches);
   $('#empty').hidden = visible.length > 0;
@@ -233,13 +247,20 @@ function renderGrid() {
     const card = document.createElement('article');
     card.className = 'card';
     card.tabIndex = 0;
+    card.setAttribute('role', 'button');
     card.onclick = () => openDetail(item);
-    card.onkeydown = (e) => { if (e.key === 'Enter') openDetail(item); };
+    card.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openDetail(item);
+      }
+    };
 
     const thumb = document.createElement('div');
     thumb.className = 'thumb';
     const ref = item.cover || item.file;
-    const cover = assetUrl(fileId(ref), 480);
+    const isVid = isVideoRef(ref);
+    const cover = isVid ? assetUrl(fileId(ref)) : assetUrl(fileId(ref), 480);
     const showDuration = (sec) => {
       if (!sec) return;
       const d = document.createElement('span');
@@ -261,39 +282,45 @@ function renderGrid() {
 
       observeThumb(thumb, () => {
         addThumbImg(thumb, assetUrl(fileId(item.thumb), 480), item.title,
-          () => lqip.classList.add('hidden'),
+          () => { lqip.classList.add('hidden'); setTimeout(() => lqip.remove(), 300); },
           () => lqip.remove());
       });
       showDuration(item.duration);
-    } else if (cover && isVideoRef(ref)) {
+    } else if (cover && isVid) {
       // No poster yet: capture a frame client-side (Telegram-style), falling
       // back to a plain <video> element if the capture fails.
       const id = fileId(ref);
-      const cached = thumbCache.get(id);
       const showShot = (shot) => {
         thumb.textContent = '';
         addThumbImg(thumb, shot.dataUrl, item.title);
-        showDuration(shot.duration);
+        showDuration(shot.duration || item.duration);
       };
-      if (cached) {
-        showShot(cached);
+      const fallbackVideo = () => {
+        const vid = document.createElement('video');
+        vid.src = cover;
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = 'metadata';
+        vid.className = 'thumb-video';
+        vid.onloadeddata = () => { try { vid.currentTime = 0.1; } catch (_) {} };
+        vid.onerror = () => { vid.remove(); thumb.textContent = '无预览'; };
+        thumb.textContent = '';
+        thumb.appendChild(vid);
+        showDuration(item.duration);
+      };
+      if (thumbCache.has(id)) {
+        const cached = thumbCache.get(id);
+        if (cached) showShot(cached);
+        else fallbackVideo();
       } else {
         thumb.textContent = '…';
         observeThumb(thumb, () => {
           getVideoThumb(id, cover).then((shot) => {
+            if (!thumb.isConnected) return;
             if (shot) {
               showShot(shot);
             } else {
-              const vid = document.createElement('video');
-              vid.src = cover;
-              vid.muted = true;
-              vid.playsInline = true;
-              vid.preload = 'metadata';
-              vid.className = 'thumb-video';
-              vid.onloadeddata = () => { try { vid.currentTime = 0.1; } catch (_) {} };
-              vid.onerror = () => { vid.remove(); thumb.textContent = '无预览'; };
-              thumb.textContent = '';
-              thumb.appendChild(vid);
+              fallbackVideo();
             }
           });
         });
@@ -335,10 +362,22 @@ function visibleItems() {
   return state.items.filter(matches);
 }
 
+function cleanupDetailMedia() {
+  const body = $('#detail-body');
+  const vid = body.querySelector('video');
+  if (vid) {
+    vid.pause();
+    vid.removeAttribute('src');
+    vid.load();
+  }
+  body.innerHTML = '';
+}
+
 function openDetail(item) {
   const dlg = $('#detail');
   const body = $('#detail-body');
-  body.innerHTML = '';
+  cleanupDetailMedia();
+  body.scrollTop = 0;
 
   const list = visibleItems();
   detailIndex = list.findIndex((i) => i.id === item.id);
@@ -354,7 +393,7 @@ function openDetail(item) {
     const el = document.createElement(isVideo ? 'video' : 'img');
     el.className = 'media';
     el.src = mediaUrl;
-    if (isVideo) { el.controls = true; el.preload = 'metadata'; }
+    if (isVideo) { el.controls = true; el.playsInline = true; el.preload = 'metadata'; }
     body.appendChild(el);
   }
 
@@ -419,12 +458,15 @@ function openDetail(item) {
       setTimeout(() => { share.textContent = '复制链接'; }, 1500);
     } else {
       // Last resort: show the link so it can be selected and copied by hand.
-      const box = document.createElement('input');
-      box.className = 'share-url';
-      box.value = url;
-      box.readOnly = true;
-      box.onclick = () => box.select();
-      actions.appendChild(box);
+      let box = actions.querySelector('.share-url');
+      if (!box) {
+        box = document.createElement('input');
+        box.className = 'share-url';
+        box.value = url;
+        box.readOnly = true;
+        box.onclick = () => box.select();
+        actions.appendChild(box);
+      }
       box.select();
     }
   };
@@ -475,8 +517,8 @@ function render() {
 async function init() {
   try {
     const [items, tags] = await Promise.all([
-      getJSON('/items/items?fields=id,title,rating,notes,date_added,thumb,thumb.id,thumb.type,duration,cover.id,cover.type,cover.filename_download,file.id,file.type,file.filename_download,tags.tags_id.name&sort=-date_added&limit=200'),
-      getJSON('/items/tags?fields=id,name&sort=name&limit=200'),
+      getJSON('/items/items?fields=id,title,rating,notes,date_added,thumb.id,thumb.type,duration,cover.id,cover.type,cover.filename_download,file.id,file.type,file.filename_download,tags.tags_id.name&sort=-date_added&limit=-1'),
+      getJSON('/items/tags?fields=id,name&sort=name&limit=-1'),
     ]);
     state.items = items || [];
     state.tags = tags || [];
@@ -489,12 +531,24 @@ async function init() {
       if (hit) openDetail(hit);
     }
   } catch (err) {
-    $('#grid').innerHTML = `<p class="empty">加载失败：${err.message}</p>`;
+    const errEl = document.createElement('p');
+    errEl.className = 'empty';
+    errEl.textContent = `加载失败：${err.message}`;
+    $('#grid').replaceChildren(errEl);
   }
 }
 
-$('#search').addEventListener('input', (e) => { state.query = e.target.value.trim(); renderGrid(); });
+let searchTimer = null;
+$('#search').addEventListener('input', (e) => {
+  const q = e.target.value.trim();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    state.query = q;
+    renderGrid();
+  }, 150);
+});
 $('#close').addEventListener('click', () => $('#detail').close());
 $('#detail').addEventListener('click', (e) => { if (e.target.id === 'detail') $('#detail').close(); });
+$('#detail').addEventListener('close', cleanupDetailMedia);
 
 init();
