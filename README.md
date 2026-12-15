@@ -177,6 +177,12 @@ docker compose restart directus
 of `.env` and `docker-compose.yml` somewhere safe — without them the dump is a
 database you cannot wire back up.
 
+Cron runs it daily at 03:00 and prunes files older than 14 days:
+
+```
+0 3 * * * cd /root/directus && bash backup.sh >> /var/log/directus-backup.log 2>&1 && find /root/directus/backups -type f -mtime +14 -delete
+```
+
 R2 is not a backup: a delete through Directus removes the object. Turn on object
 versioning on the bucket if you care about recovery.
 
