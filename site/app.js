@@ -446,7 +446,10 @@ function openDetail(item) {
   nav.append(prev, next);
   body.appendChild(nav);
 
-  dlg.showModal();
+  // showModal() throws InvalidStateError if the dialog is already open
+  // (Firefox/Safari enforce this; Chromium tolerates it). Prev/next reuses the
+  // same dialog, so only open it when it is closed.
+  if (!dlg.open) dlg.showModal();
 }
 
 function stepDetail(delta) {

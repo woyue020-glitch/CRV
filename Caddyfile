@@ -23,9 +23,16 @@ woyue.new.tg:8443 {
 		file_server
 	}
 
-	# Root goes to the gallery
+	# Root goes to the gallery. `redir` takes [<matcher>] <to> [<code>], so the
+	# matcher must be given explicitly; `redir /gallery/ 302` would match
+	# /gallery/ and redirect to the literal string "302".
 	handle / {
-		redir /gallery/ 302
+		redir * /gallery/ 302
+	}
+
+	# /gallery without the trailing slash
+	handle /gallery {
+		redir * /gallery/ 302
 	}
 
 	# Everything else (Directus admin, auth, etc.) goes to Directus
