@@ -102,9 +102,14 @@ never sees the token. The root path redirects to `/gallery/`.
   `<video>` element if capture fails.
 - Thumbnails are lazy: an `IntersectionObserver` only loads a card's image (or
   starts a frame capture) when it comes within 300px of the viewport.
+- While the poster loads, a 32px blurred copy (`?width=32`, CSS `blur(14px)`)
+  is shown as an LQIP placeholder and fades out when the full image arrives.
 - The detail dialog plays video with `max-height: 60vh` and `object-fit:
   contain` so portrait clips do not overflow, and has prev/next navigation
   (buttons + arrow keys).
+- Detail actions: **下载** (Directus `?download` attachment) and **复制链接**,
+  which copies `/gallery/?item=<id>`. Opening that URL pops the item straight
+  away. If the clipboard is blocked, the link is shown in a selectable field.
 
 ### Poster generation (`thumbs.sh`)
 
