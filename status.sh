@@ -20,7 +20,9 @@ free -m | head -2
 
 echo
 echo "== Directus health =="
-curl -fsS -o /dev/null -w 'http %{http_code}\n' "https://${DOMAIN}:8443/server/health" 2>&1 \
+# /server/health needs an admin token; the viewer token Caddy injects only
+# covers /api/*, so probe /api/server/health instead (viewer can read it).
+curl -fsS -o /dev/null -w 'http %{http_code}\n' "https://${DOMAIN}:8443/api/server/health" 2>&1 \
   || echo "not reachable yet"
 
 echo
