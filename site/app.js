@@ -80,8 +80,6 @@ function captureFrame(url) {
         c.getContext('2d').drawImage(v, 0, 0, w, h);
         return {
           dataUrl: c.toDataURL('image/jpeg', 0.72),
-          width: v.videoWidth,
-          height: v.videoHeight,
           duration: Number.isFinite(v.duration) ? v.duration : 0,
         };
       } catch (_) {
@@ -91,20 +89,20 @@ function captureFrame(url) {
 
     // Try a few timestamps; a clip often fades in from black, and the decoder
     // can paint an empty frame right after `loadeddata`.
-    const targets = () => {
-      const d = v.duration || 1;
-      return [0.5, 1.5, 3, 0.1, Math.min(d * 0.25, 5)].filter((t) => t < d);
-    };
+    let targets = null;
     let idx = 0;
 
     const tryNext = () => {
       if (done) return;
-      const list = targets();
-      if (idx >= list.length) {
+      if (!targets) {
+        const d = v.duration || 1;
+        targets = [0.5, 1.5, 3, 0.1, Math.min(d * 0.25, 5)].filter((t) => t < d);
+      }
+      if (idx >= targets.length) {
         finish(fallback);
         return;
       }
-      const t = list[idx++];
+      const t = targets[idx++];
       clearTimeout(timer);
       timer = setTimeout(() => finish(fallback), 4000);
       try { v.currentTime = t; } catch (_) { finish(fallback); }
@@ -209,6 +207,22 @@ function observeThumb(el, load) {
   thumbObserver.observe(el);
 }
 
+// Build an <img> for a card thumbnail and append it to `thumb`. On failure it
+// removes itself and leaves the "无预览" text behind (after `onError`, if any).
+function addThumbImg(thumb, src, alt, onLoad, onError) {
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = alt || '';
+  if (onLoad) img.onload = onLoad;
+  img.onerror = () => {
+    img.remove();
+    if (onError) onError();
+    thumb.textContent = '无预览';
+  };
+  thumb.appendChild(img);
+  return img;
+}
+
 function renderGrid() {
   const grid = $('#grid');
   grid.innerHTML = '';
@@ -219,7 +233,6 @@ function renderGrid() {
     const card = document.createElement('article');
     card.className = 'card';
     card.tabIndex = 0;
-    card.dataset.id = String(item.id);
     card.onclick = () => openDetail(item);
     card.onkeydown = (e) => { if (e.key === 'Enter') openDetail(item); };
 
@@ -247,12 +260,9 @@ function renderGrid() {
       thumb.appendChild(lqip);
 
       observeThumb(thumb, () => {
-        const img = document.createElement('img');
-        img.src = assetUrl(fileId(item.thumb), 480);
-        img.alt = item.title || '';
-        img.onload = () => lqip.classList.add('hidden');
-        img.onerror = () => { img.remove(); lqip.remove(); thumb.textContent = '无预览'; };
-        thumb.appendChild(img);
+        addThumbImg(thumb, assetUrl(fileId(item.thumb), 480), item.title,
+          () => lqip.classList.add('hidden'),
+          () => lqip.remove());
       });
       showDuration(item.duration);
     } else if (cover && isVideoRef(ref)) {
@@ -261,11 +271,8 @@ function renderGrid() {
       const id = fileId(ref);
       const cached = thumbCache.get(id);
       const showShot = (shot) => {
-        const img = document.createElement('img');
-        img.src = shot.dataUrl;
-        img.alt = item.title || '';
         thumb.textContent = '';
-        thumb.appendChild(img);
+        addThumbImg(thumb, shot.dataUrl, item.title);
         showDuration(shot.duration);
       };
       if (cached) {
@@ -292,13 +299,7 @@ function renderGrid() {
         });
       }
     } else if (cover) {
-      observeThumb(thumb, () => {
-        const img = document.createElement('img');
-        img.src = cover;
-        img.alt = item.title || '';
-        img.onerror = () => { img.remove(); thumb.textContent = '无预览'; };
-        thumb.appendChild(img);
-      });
+      observeThumb(thumb, () => addThumbImg(thumb, cover, item.title));
     } else {
       thumb.textContent = '无预览';
     }
@@ -347,17 +348,17 @@ function openDetail(item) {
   body.appendChild(h2);
 
   const ref = item.file || item.cover;
-  if (ref) {
-    const url = assetUrl(fileId(ref));
+  const mediaUrl = ref ? assetUrl(fileId(ref)) : null;
+  if (mediaUrl) {
     const isVideo = isVideoRef(ref);
     const el = document.createElement(isVideo ? 'video' : 'img');
     el.className = 'media';
-    el.src = url;
+    el.src = mediaUrl;
     if (isVideo) { el.controls = true; el.preload = 'metadata'; }
     body.appendChild(el);
   }
 
-  const dl = document.createElement('dl');
+  const meta = document.createElement('dl');
   const rows = [
     ['日期', item.date_added ? new Date(item.date_added).toLocaleString() : '—'],
     ['评分', item.rating != null ? String(item.rating) : '—'],
@@ -368,9 +369,9 @@ function openDetail(item) {
     dt.textContent = k;
     const dd = document.createElement('dd');
     dd.textContent = v;
-    dl.append(dt, dd);
+    meta.append(dt, dd);
   }
-  body.appendChild(dl);
+  body.appendChild(meta);
 
   if (item.notes) {
     const p = document.createElement('p');
@@ -382,13 +383,13 @@ function openDetail(item) {
   // Download + share link, like Telegram's media viewer.
   const actions = document.createElement('div');
   actions.className = 'detail-actions';
-  if (ref) {
-    const dl = document.createElement('a');
-    dl.className = 'nav-btn';
-    dl.textContent = '下载';
-    dl.href = assetUrl(fileId(ref)) + '?download';
-    dl.setAttribute('download', '');
-    actions.appendChild(dl);
+  if (mediaUrl) {
+    const download = document.createElement('a');
+    download.className = 'nav-btn';
+    download.textContent = '下载';
+    download.href = mediaUrl + '?download';
+    download.setAttribute('download', '');
+    actions.appendChild(download);
   }
   const share = document.createElement('button');
   share.className = 'nav-btn';

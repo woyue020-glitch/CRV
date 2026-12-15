@@ -86,6 +86,7 @@ body {
 .card:hover { border-color: var(--accent); transform: translateY(-2px); }
 
 .thumb {
+  position: relative;
   aspect-ratio: 16 / 10;
   background: #0b0d12;
   display: flex;
@@ -98,8 +99,6 @@ body {
 .thumb img,
 .thumb-video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .thumb-video { pointer-events: none; }
-
-.thumb { position: relative; }
 
 /* Blurred low-quality placeholder (LQIP) shown until the real poster loads. */
 .thumb .lqip {
@@ -172,11 +171,12 @@ body {
 
 .detail-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
   margin-top: 16px;
 }
 .detail-actions .nav-btn { text-decoration: none; display: inline-block; }
-.detail-actions { flex-wrap: wrap; align-items: center; }
 .share-url {
   flex: 1 1 100%;
   background: var(--bg);

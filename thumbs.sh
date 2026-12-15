@@ -65,9 +65,8 @@ for it in data:
       -frames:v 1 -vf "scale=480:-2" -q:v 4 "$OUT" </dev/null 2>/dev/null || continue
     # Mean brightness via ffmpeg signalstats; skip a black frame.
     BRIGHT="$(ffmpeg -v error -i "$OUT" -vf "scale=32:32,format=gray,signalstats,metadata=print:key=lavfi.signalstats.YAVG" -f null - </dev/null 2>&1 | grep -o 'YAVG=[0-9.]*' | head -1 | cut -d= -f2 || echo 0)"
-    if python3 -c "import sys; sys.exit(0 if float('${BRIGHT:-0}') > 12 else 1)"; then
-      break
-    fi
+    # awk does the float compare; avoids spawning python just for this.
+    awk -v b="${BRIGHT:-0}" 'BEGIN { exit !(b > 12) }' && break
   done
 
   if [ ! -s "$OUT" ]; then
@@ -76,13 +75,13 @@ for it in data:
   fi
 
   # Upload the poster to Directus (it lands in R2 like any other file).
-  UP="$(curl -fsS -X POST "$PUBLIC_URL/files" \
+  THUMB_ID="$(curl -fsS -X POST "$PUBLIC_URL/files" \
     -H "Authorization: Bearer $ADMIN_TOKEN" \
     -F "file=@$OUT;type=image/jpeg" \
-    -F "title=$ITEM_ID poster")"
-  THUMB_ID="$(echo "$UP" | python3 -c 'import sys,json; print(json.load(sys.stdin)["data"]["id"])')"
+    -F "title=$ITEM_ID poster" \
+    | python3 -c 'import sys,json; print(json.load(sys.stdin)["data"]["id"])')"
 
-  DUR_JSON="$(python3 -c "import sys; print(round(float(sys.argv[1]), 2))" "${DUR:-0}" 2>/dev/null || echo 0)"
+  DUR_JSON="$(awk -v d="${DUR:-0}" 'BEGIN { printf "%.2f", d + 0 }')"
   curl -fsS -X PATCH "$PUBLIC_URL/items/items/$ITEM_ID" \
     -H "Authorization: Bearer $ADMIN_TOKEN" \
     -H 'Content-Type: application/json' \
