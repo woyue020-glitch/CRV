@@ -61,8 +61,12 @@ services:
     ports:
       - "80:80"
       - "8443:8443"
+    environment:
+      # Read-only viewer token, injected into /api/* requests by Caddy.
+      VIEWER_TOKEN: ${VIEWER_TOKEN}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv/site:ro
       - ./caddy_data:/data
       - ./caddy_config:/config
     depends_on:

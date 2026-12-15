@@ -7,5 +7,29 @@
 }
 
 woyue.new.tg:8443 {
-	reverse_proxy directus:8055
+	# Public gallery API: strips /api and injects the read-only viewer token.
+	# The browser never sees the token.
+	handle /api/* {
+		uri strip_prefix /api
+		reverse_proxy directus:8055 {
+			header_up Authorization "Bearer {$VIEWER_TOKEN}"
+		}
+	}
+
+	# Static gallery frontend (handle_path strips /gallery so /gallery/app.js
+	# maps to /srv/site/app.js)
+	handle_path /gallery/* {
+		root * /srv/site
+		file_server
+	}
+
+	# Root goes to the gallery
+	handle / {
+		redir /gallery/ 302
+	}
+
+	# Everything else (Directus admin, auth, etc.) goes to Directus
+	handle {
+		reverse_proxy directus:8055
+	}
 }
