@@ -1,18 +1,29 @@
 // Gallery frontend for the Directus media library.
-// All requests go to /api/* which Caddy proxies to Directus with a read-only
-// token injected server-side. The browser never sees the token.
+// All requests go to /api/* which Caddy proxies to Directus with a token
+// injected server-side. The browser never sees the token. The token's policy
+// is read-only except for tagging: it may create tags and create/delete
+// items_tags junction rows, nothing else (see README "打标签").
 
 const API = '/api';
 const state = { items: [], tags: [], activeTag: null, query: '' };
 
 const $ = (sel) => document.querySelector(sel);
 
-async function getJSON(path) {
-  const res = await fetch(API + path, { headers: { Accept: 'application/json' } });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  const json = await res.json();
-  return json.data;
+async function requestJSON(method, path, body) {
+  const res = await fetch(API + path, {
+    method,
+    headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) {
+    const msg = (json && json.errors && json.errors[0] && json.errors[0].message) || `${res.status} ${res.statusText}`;
+    throw new Error(msg);
+  }
+  return json ? json.data : null;
 }
+
+const getJSON = (path) => requestJSON('GET', path);
 
 function assetUrl(id, width) {
   if (!id) return null;
@@ -169,6 +180,17 @@ function formatDuration(sec) {
 
 function tagNames(item) {
   return (item.tags || []).map((t) => t.tags_id && t.tags_id.name).filter(Boolean);
+}
+
+// Junction rows behind an item's tags: { junctionId, tagId, name }.
+// init() asks for tags.id (junction pk) and tags.tags_id.id/.name. Removing a
+// tag deletes its junction row, so the junction id is what deletion needs.
+function tagEntries(item) {
+  return (item.tags || []).map((t) => ({
+    junctionId: t.id,
+    tagId: t.tags_id && typeof t.tags_id === 'object' ? t.tags_id.id : t.tags_id,
+    name: t.tags_id && typeof t.tags_id === 'object' ? t.tags_id.name : null,
+  })).filter((e) => e.name);
 }
 
 function matches(item) {
@@ -362,6 +384,164 @@ function visibleItems() {
   return state.items.filter(matches);
 }
 
+// After a tag change, refresh the filter bar and the grid behind the dialog
+// and re-derive detailIndex (stepDetail walks visibleItems() by index).
+function syncAfterTagChange(item) {
+  state.tags.sort((a, b) => a.name.localeCompare(b.name));
+  renderTags();
+  renderGrid();
+  const idx = visibleItems().findIndex((i) => i.id === item.id);
+  if (idx >= 0) detailIndex = idx;
+}
+
+// Tag editor inside the detail dialog: chips for the item's current tags
+// (× removes that junction row), plus an input with a datalist of existing
+// tag names. Typing a new name creates the tag, then links it to the item.
+function buildTagEditor(item) {
+  const wrap = document.createElement('div');
+  wrap.className = 'tag-editor';
+
+  const head = document.createElement('div');
+  head.className = 'tag-editor-head';
+  const label = document.createElement('span');
+  label.className = 'tag-editor-label';
+  label.textContent = '标签';
+  head.appendChild(label);
+  wrap.appendChild(head);
+
+  const chips = document.createElement('div');
+  chips.className = 'tag-chips';
+  wrap.appendChild(chips);
+
+  const form = document.createElement('form');
+  form.className = 'tag-add-row';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = '添加标签，回车确认';
+  input.setAttribute('aria-label', '添加标签');
+  input.setAttribute('autocomplete', 'off');
+  input.maxLength = 255;
+  const listId = 'tag-options';
+  input.setAttribute('list', listId);
+  const datalist = document.createElement('datalist');
+  datalist.id = listId;
+  const addBtn = document.createElement('button');
+  addBtn.type = 'submit';
+  addBtn.className = 'nav-btn';
+  addBtn.textContent = '添加';
+  form.append(input, addBtn, datalist);
+  wrap.appendChild(form);
+
+  const status = document.createElement('p');
+  status.className = 'tag-status';
+  status.setAttribute('aria-live', 'polite');
+  status.hidden = true;
+  wrap.appendChild(status);
+
+  const setStatus = (msg, isError) => {
+    status.textContent = msg || '';
+    status.hidden = !msg;
+    status.classList.toggle('error', !!isError);
+  };
+  const setBusy = (busy) => {
+    input.disabled = busy;
+    addBtn.disabled = busy;
+    chips.querySelectorAll('button').forEach((b) => { b.disabled = busy; });
+  };
+
+  const refreshOptions = () => {
+    const taken = new Set(tagEntries(item).map((e) => e.name.toLowerCase()));
+    datalist.innerHTML = '';
+    for (const tag of state.tags) {
+      if (taken.has(tag.name.toLowerCase())) continue;
+      const opt = document.createElement('option');
+      opt.value = tag.name;
+      datalist.appendChild(opt);
+    }
+  };
+
+  const refreshChips = () => {
+    chips.innerHTML = '';
+    const entries = tagEntries(item);
+    if (!entries.length) {
+      const none = document.createElement('span');
+      none.className = 'tag-none';
+      none.textContent = '暂无标签';
+      chips.appendChild(none);
+    }
+    for (const entry of entries) {
+      const chip = document.createElement('span');
+      chip.className = 'tag-chip';
+      chip.appendChild(document.createTextNode(entry.name));
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'tag-remove';
+      rm.textContent = '×';
+      rm.title = `移除「${entry.name}」`;
+      rm.setAttribute('aria-label', `移除标签 ${entry.name}`);
+      rm.onclick = () => removeTag(entry);
+      chip.appendChild(rm);
+      chips.appendChild(chip);
+    }
+    refreshOptions();
+  };
+
+  async function removeTag(entry) {
+    setBusy(true);
+    setStatus('保存中…');
+    try {
+      await requestJSON('DELETE', `/items/items_tags/${entry.junctionId}`);
+      item.tags = (item.tags || []).filter((t) => t.id !== entry.junctionId);
+      refreshChips();
+      syncAfterTagChange(item);
+      setStatus(`已移除「${entry.name}」`);
+    } catch (err) {
+      setStatus(`保存失败：${err.message}`, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addTag(raw) {
+    const name = (raw || '').trim();
+    if (!name) return;
+    if (tagEntries(item).some((e) => e.name.toLowerCase() === name.toLowerCase())) {
+      setStatus(`已有标签「${name}」`, true);
+      input.select();
+      return;
+    }
+    setBusy(true);
+    setStatus('保存中…');
+    try {
+      let tag = state.tags.find((t) => t.name.toLowerCase() === name.toLowerCase());
+      if (!tag) {
+        tag = await requestJSON('POST', '/items/tags', { name });
+        state.tags.push(tag);
+      }
+      const junction = await requestJSON('POST', '/items/items_tags',
+        { items_id: item.id, tags_id: tag.id });
+      item.tags.push({ id: junction.id, tags_id: { id: tag.id, name: tag.name } });
+      input.value = '';
+      refreshChips();
+      syncAfterTagChange(item);
+      setStatus(`已添加「${tag.name}」`);
+    } catch (err) {
+      setStatus(`保存失败：${err.message}`, true);
+    } finally {
+      setBusy(false);
+      if (input.isConnected) input.focus();
+    }
+  }
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    addTag(input.value);
+  });
+
+  refreshChips();
+  return wrap;
+}
+
 function cleanupDetailMedia() {
   const body = $('#detail-body');
   const vid = body.querySelector('video');
@@ -401,7 +581,6 @@ function openDetail(item) {
   const rows = [
     ['日期', item.date_added ? new Date(item.date_added).toLocaleString() : '—'],
     ['评分', item.rating != null ? String(item.rating) : '—'],
-    ['标签', tagNames(item).join('、') || '—'],
   ];
   for (const [k, v] of rows) {
     const dt = document.createElement('dt');
@@ -411,6 +590,7 @@ function openDetail(item) {
     meta.append(dt, dd);
   }
   body.appendChild(meta);
+  body.appendChild(buildTagEditor(item));
 
   if (item.notes) {
     const p = document.createElement('p');
@@ -505,6 +685,9 @@ function stepDetail(delta) {
 document.addEventListener('keydown', (e) => {
   const dlg = $('#detail');
   if (!dlg.open) return;
+  // Arrow keys in the tag input move the text cursor, they must not step.
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
   if (e.key === 'ArrowLeft') { e.preventDefault(); stepDetail(-1); }
   if (e.key === 'ArrowRight') { e.preventDefault(); stepDetail(1); }
 });
@@ -517,7 +700,7 @@ function render() {
 async function init() {
   try {
     const [items, tags] = await Promise.all([
-      getJSON('/items/items?fields=id,title,rating,notes,date_added,thumb.id,thumb.type,duration,cover.id,cover.type,cover.filename_download,file.id,file.type,file.filename_download,tags.tags_id.name&sort=-date_added&limit=-1'),
+      getJSON('/items/items?fields=id,title,rating,notes,date_added,thumb.id,thumb.type,duration,cover.id,cover.type,cover.filename_download,file.id,file.type,file.filename_download,tags.id,tags.tags_id.id,tags.tags_id.name&sort=-date_added&limit=-1'),
       getJSON('/items/tags?fields=id,name&sort=name&limit=-1'),
     ]);
     state.items = items || [];
