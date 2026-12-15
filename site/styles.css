@@ -125,7 +125,16 @@ body {
 }
 .detail .close:hover { color: var(--text); }
 .detail h2 { margin: 0 0 12px; font-size: 20px; }
-.detail .media { width: 100%; border-radius: 8px; margin-bottom: 14px; background: #0b0d12; }
+.detail .media {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: 8px;
+  margin-bottom: 14px;
+  background: #0b0d12;
+}
+.detail video.media { height: auto; max-height: 60vh; }
 .detail dl { display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; margin: 0; font-size: 14px; }
 .detail dt { color: var(--muted); }
 .detail dd { margin: 0; }

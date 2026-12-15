@@ -28,6 +28,75 @@ function isVideoRef(ref) {
   return !!(ref && typeof ref === 'object' && /^video\//.test(ref.type || ''));
 }
 
+// ---- video thumbnails -------------------------------------------------
+// Same idea as Telegram Web: load the video, seek to a frame, draw it to a
+// canvas and keep the resulting data URL. A static image is cheap to keep in
+// the grid and does not keep a decoder alive per card.
+const thumbCache = new Map();   // fileId -> data URL (or null on failure)
+const thumbQueue = [];          // pending { id, url, resolve }
+let thumbRunning = 0;
+const THUMB_CONCURRENCY = 2;
+
+function captureFrame(url) {
+  return new Promise((resolve) => {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    v.crossOrigin = 'anonymous';
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      v.removeAttribute('src');
+      v.load();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(null), 8000);
+    v.onerror = () => { clearTimeout(timer); finish(null); };
+    v.onloadeddata = () => {
+      // Seek a little in so we do not grab a black first frame.
+      const target = Math.min(0.5, (v.duration || 1) * 0.1);
+      try { v.currentTime = target; } catch (_) { clearTimeout(timer); finish(null); }
+    };
+    v.onseeked = () => {
+      clearTimeout(timer);
+      try {
+        const w = 480;
+        const h = Math.max(1, Math.round(w * (v.videoHeight / v.videoWidth)));
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(v, 0, 0, w, h);
+        finish(c.toDataURL('image/jpeg', 0.72));
+      } catch (_) {
+        finish(null);
+      }
+    };
+    v.src = url;
+  });
+}
+
+function pumpThumbs() {
+  while (thumbRunning < THUMB_CONCURRENCY && thumbQueue.length) {
+    const job = thumbQueue.shift();
+    thumbRunning++;
+    captureFrame(job.url).then((dataUrl) => {
+      thumbCache.set(job.id, dataUrl);
+      thumbRunning--;
+      job.resolve(dataUrl);
+      pumpThumbs();
+    });
+  }
+}
+
+function getVideoThumb(id, url) {
+  if (thumbCache.has(id)) return Promise.resolve(thumbCache.get(id));
+  return new Promise((resolve) => {
+    thumbQueue.push({ id, url, resolve });
+    pumpThumbs();
+  });
+}
+
 function tagNames(item) {
   return (item.tags || []).map((t) => t.tags_id && t.tags_id.name).filter(Boolean);
 }
@@ -80,16 +149,38 @@ function renderGrid() {
     const ref = item.cover || item.file;
     const cover = assetUrl(fileId(ref), 480);
     if (cover && isVideoRef(ref)) {
-      // Video: show the first frame as a silent, non-interactive preview.
-      const vid = document.createElement('video');
-      vid.src = cover;
-      vid.muted = true;
-      vid.playsInline = true;
-      vid.preload = 'metadata';
-      vid.className = 'thumb-video';
-      vid.onloadeddata = () => { try { vid.currentTime = 0.1; } catch (_) {} };
-      vid.onerror = () => { vid.remove(); thumb.textContent = '无预览'; };
-      thumb.appendChild(vid);
+      // Video: capture a frame to a static image (Telegram-style), falling
+      // back to a plain <video> element if the capture fails.
+      const id = fileId(ref);
+      const cached = thumbCache.get(id);
+      if (cached) {
+        const img = document.createElement('img');
+        img.src = cached;
+        img.alt = item.title || '';
+        thumb.appendChild(img);
+      } else {
+        thumb.textContent = '…';
+        getVideoThumb(id, cover).then((dataUrl) => {
+          if (dataUrl) {
+            const img = document.createElement('img');
+            img.src = dataUrl;
+            img.alt = item.title || '';
+            thumb.textContent = '';
+            thumb.appendChild(img);
+          } else {
+            const vid = document.createElement('video');
+            vid.src = cover;
+            vid.muted = true;
+            vid.playsInline = true;
+            vid.preload = 'metadata';
+            vid.className = 'thumb-video';
+            vid.onloadeddata = () => { try { vid.currentTime = 0.1; } catch (_) {} };
+            vid.onerror = () => { vid.remove(); thumb.textContent = '无预览'; };
+            thumb.textContent = '';
+            thumb.appendChild(vid);
+          }
+        });
+      }
     } else if (cover) {
       const img = document.createElement('img');
       img.src = cover;
