@@ -167,7 +167,8 @@ function matches(item) {
   const q = state.query.toLowerCase();
   return (
     (item.title || '').toLowerCase().includes(q) ||
-    (item.notes || '').toLowerCase().includes(q)
+    (item.notes || '').toLowerCase().includes(q) ||
+    tagNames(item).some((name) => name.toLowerCase().includes(q))
   );
 }
 
