@@ -51,19 +51,20 @@ for it in data:
 ' | while read -r ITEM_ID FILE_ID; do
   echo "== item $ITEM_ID (file $FILE_ID)"
 
-  # Duration via ffprobe (seconds, float).
+  # Duration via ffprobe (seconds, float). </dev/null so ffmpeg/ffprobe never
+  # swallow the `while read` loop's stdin.
   DUR="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 \
     -headers "Authorization: Bearer $TOKEN" \
-    "$PUBLIC_URL/assets/$FILE_ID" 2>/dev/null || echo 0)"
+    "$PUBLIC_URL/assets/$FILE_ID" </dev/null 2>/dev/null || echo 0)"
 
   # Poster frame: try a few timestamps, keep the first non-black one.
   OUT="$WORK/$ITEM_ID.jpg"
   for T in 1 2 0.5 3 0; do
     ffmpeg -y -loglevel error -headers "Authorization: Bearer $TOKEN" \
       -ss "$T" -i "$PUBLIC_URL/assets/$FILE_ID" \
-      -frames:v 1 -vf "scale=480:-2" -q:v 4 "$OUT" 2>/dev/null || continue
+      -frames:v 1 -vf "scale=480:-2" -q:v 4 "$OUT" </dev/null 2>/dev/null || continue
     # Mean brightness via ffmpeg signalstats; skip a black frame.
-    BRIGHT="$(ffmpeg -v error -i "$OUT" -vf "scale=32:32,format=gray,signalstats,metadata=print:key=lavfi.signalstats.YAVG" -f null - 2>&1 | grep -o 'YAVG=[0-9.]*' | head -1 | cut -d= -f2 || echo 0)"
+    BRIGHT="$(ffmpeg -v error -i "$OUT" -vf "scale=32:32,format=gray,signalstats,metadata=print:key=lavfi.signalstats.YAVG" -f null - </dev/null 2>&1 | grep -o 'YAVG=[0-9.]*' | head -1 | cut -d= -f2 || echo 0)"
     if python3 -c "import sys; sys.exit(0 if float('${BRIGHT:-0}') > 12 else 1)"; then
       break
     fi
