@@ -87,6 +87,44 @@ stays private; files are served through Directus at `/assets/<id>`.
 `TUS_ENABLED: "true"` is on so large video uploads go up in ~8 MB chunks and
 resume after a dropped connection.
 
+## Gallery frontend
+
+`site/` is a static gallery served by Caddy at `/gallery/`; `/api/*` is proxied
+to Directus with a read-only viewer token injected server-side, so the browser
+never sees the token. The root path redirects to `/gallery/`.
+
+- `items` records drive the grid; `tags` drive the filter buttons.
+- Video thumbnails are captured client-side: a `<video>` is loaded, seeked a
+  little in, drawn to a canvas and kept as a data URL (same idea as Telegram
+  Web). Falls back to a plain `<video>` element if capture fails.
+- The detail dialog plays video with `max-height: 60vh` and `object-fit:
+  contain` so portrait clips do not overflow.
+
+## Auto-create items from uploads (Flow)
+
+Uploading to the File Library only creates a `directus_files` row; the gallery
+reads `items`. A Flow bridges the two:
+
+| Setting | Value |
+|---|---|
+| Flow | `Auto-create item from uploaded file` |
+| Trigger | event, action, collection `directus_files` |
+| Scope | `files.upload` |
+| Operation | `item-create` on `items` |
+| Payload | `title: {{$trigger.payload.filename_download}}`, `file: {{$trigger.key}}`, `cover: {{$trigger.key}}`, `date_added: {{$trigger.payload.uploaded_on}}` |
+| Permissions | `$full` |
+
+Notes that matter:
+
+- `files.create` does **not** fire for uploads; the scope must be `files.upload`.
+- Without `permissions: $full` the operation runs as the uploader and silently
+  fails (no `items.create` permission).
+- `{{$now}}` is not accepted by the `date_added` timestamp field; use
+  `{{$trigger.payload.uploaded_on}}`.
+
+With this in place, uploading a file in the File Library makes it appear in the
+gallery automatically.
+
 ## Routine operations
 
 ```bash
