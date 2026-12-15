@@ -159,7 +159,7 @@ async function init() {
   try {
     const [items, tags] = await Promise.all([
       getJSON('/items/items?fields=id,title,rating,notes,date_added,cover,file,tags.tags_id.name&sort=-date_added&limit=200'),
-      getJSON('/tags?fields=id,name&sort=name&limit=200'),
+      getJSON('/items/tags?fields=id,name&sort=name&limit=200'),
     ]);
     state.items = items || [];
     state.tags = tags || [];
