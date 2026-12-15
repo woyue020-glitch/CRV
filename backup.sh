@@ -12,8 +12,13 @@ echo "== Postgres dump =="
 docker compose exec -T database pg_dump -U directus directus | gzip > "$OUT/db-${STAMP}.sql.gz"
 ls -lh "$OUT/db-${STAMP}.sql.gz"
 
+# The Directus image has no npx, and the container runs as uid 1000 while
+# ./extensions is root-owned, so the snapshot is written to /tmp inside the
+# container and copied out with `docker compose cp`.
 echo "== Directus schema snapshot =="
-docker compose exec -T directus npx directus schema snapshot - > "$OUT/schema-${STAMP}.yaml"
+docker compose exec -T directus node cli.js schema snapshot -y /tmp/snapshot.yaml >/dev/null
+docker compose cp directus:/tmp/snapshot.yaml "$OUT/schema-${STAMP}.yaml" >/dev/null
+docker compose exec -T directus rm -f /tmp/snapshot.yaml >/dev/null 2>&1 || true
 ls -lh "$OUT/schema-${STAMP}.yaml"
 
 echo
