@@ -191,6 +191,23 @@ function renderTags() {
   }
 }
 
+// ---- lazy thumbnails ---------------------------------------------------
+// Only cards near the viewport get their thumbnail loaded / frame captured.
+// A grid of a few hundred videos would otherwise decode every clip at once.
+const thumbObserver = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    thumbObserver.unobserve(entry.target);
+    const run = entry.target._loadThumb;
+    if (run) run();
+  }
+}, { rootMargin: '300px 0px' });
+
+function observeThumb(el, load) {
+  el._loadThumb = load;
+  thumbObserver.observe(el);
+}
+
 function renderGrid() {
   const grid = $('#grid');
   grid.innerHTML = '';
@@ -209,8 +226,27 @@ function renderGrid() {
     thumb.className = 'thumb';
     const ref = item.cover || item.file;
     const cover = assetUrl(fileId(ref), 480);
-    if (cover && isVideoRef(ref)) {
-      // Video: capture a frame to a static image (Telegram-style), falling
+    const showDuration = (sec) => {
+      if (!sec) return;
+      const d = document.createElement('span');
+      d.className = 'duration';
+      d.textContent = formatDuration(sec);
+      thumb.appendChild(d);
+    };
+
+    if (item.thumb) {
+      // Server-generated poster (thumbs.sh), stored in R2. No decoding here.
+      // The <img> is only given its src when the card nears the viewport.
+      observeThumb(thumb, () => {
+        const img = document.createElement('img');
+        img.src = assetUrl(fileId(item.thumb), 480);
+        img.alt = item.title || '';
+        img.onerror = () => { img.remove(); thumb.textContent = '无预览'; };
+        thumb.appendChild(img);
+      });
+      showDuration(item.duration);
+    } else if (cover && isVideoRef(ref)) {
+      // No poster yet: capture a frame client-side (Telegram-style), falling
       // back to a plain <video> element if the capture fails.
       const id = fileId(ref);
       const cached = thumbCache.get(id);
@@ -220,41 +256,39 @@ function renderGrid() {
         img.alt = item.title || '';
         thumb.textContent = '';
         thumb.appendChild(img);
-        if (shot.duration) {
-          const d = document.createElement('span');
-          d.className = 'duration';
-          d.textContent = formatDuration(shot.duration);
-          thumb.appendChild(d);
-        }
+        showDuration(shot.duration);
       };
       if (cached) {
         showShot(cached);
       } else {
         thumb.textContent = '…';
-        getVideoThumb(id, cover).then((shot) => {
-          if (shot) {
-            showShot(shot);
-          } else {
-            const vid = document.createElement('video');
-            vid.src = cover;
-            vid.muted = true;
-            vid.playsInline = true;
-            vid.preload = 'metadata';
-            vid.className = 'thumb-video';
-            vid.onloadeddata = () => { try { vid.currentTime = 0.1; } catch (_) {} };
-            vid.onerror = () => { vid.remove(); thumb.textContent = '无预览'; };
-            thumb.textContent = '';
-            thumb.appendChild(vid);
-          }
+        observeThumb(thumb, () => {
+          getVideoThumb(id, cover).then((shot) => {
+            if (shot) {
+              showShot(shot);
+            } else {
+              const vid = document.createElement('video');
+              vid.src = cover;
+              vid.muted = true;
+              vid.playsInline = true;
+              vid.preload = 'metadata';
+              vid.className = 'thumb-video';
+              vid.onloadeddata = () => { try { vid.currentTime = 0.1; } catch (_) {} };
+              vid.onerror = () => { vid.remove(); thumb.textContent = '无预览'; };
+              thumb.textContent = '';
+              thumb.appendChild(vid);
+            }
+          });
         });
       }
     } else if (cover) {
-      const img = document.createElement('img');
-      img.src = cover;
-      img.loading = 'lazy';
-      img.alt = item.title || '';
-      img.onerror = () => { img.remove(); thumb.textContent = '无预览'; };
-      thumb.appendChild(img);
+      observeThumb(thumb, () => {
+        const img = document.createElement('img');
+        img.src = cover;
+        img.alt = item.title || '';
+        img.onerror = () => { img.remove(); thumb.textContent = '无预览'; };
+        thumb.appendChild(img);
+      });
     } else {
       thumb.textContent = '无预览';
     }
@@ -376,7 +410,7 @@ function render() {
 async function init() {
   try {
     const [items, tags] = await Promise.all([
-      getJSON('/items/items?fields=id,title,rating,notes,date_added,cover.id,cover.type,cover.filename_download,file.id,file.type,file.filename_download,tags.tags_id.name&sort=-date_added&limit=200'),
+      getJSON('/items/items?fields=id,title,rating,notes,date_added,thumb,thumb.id,thumb.type,duration,cover.id,cover.type,cover.filename_download,file.id,file.type,file.filename_download,tags.tags_id.name&sort=-date_added&limit=200'),
       getJSON('/items/tags?fields=id,name&sort=name&limit=200'),
     ]);
     state.items = items || [];
