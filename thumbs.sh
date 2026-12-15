@@ -38,7 +38,7 @@ else
   FILTER="&filter[thumb][_null]=true"
 fi
 
-ITEMS="$(curl -fsS "$PUBLIC_URL/items/items?fields=id,file,file.type,file.filename_download$FILTER&limit=500" \
+ITEMS="$(curl -g -fsS "$PUBLIC_URL/items/items?fields=id,file,file.type,file.filename_download$FILTER&limit=500" \
   -H "Authorization: Bearer $ADMIN_TOKEN")"
 
 echo "$ITEMS" | python3 -c '
