@@ -1,0 +1,23 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Runtime data
+database/
+extensions/
+caddy_data/
+caddy_config/
+uploads/
+
+# Backups / snapshots
+backup-*.sql.gz
+backup-*.sql
+snapshot-*.yaml
+*.log
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
