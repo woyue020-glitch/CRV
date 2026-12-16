@@ -1,0 +1,23 @@
+# Media (huge; never commit)
+merged/
+片/
+_未完成/
+
+# Logs / run artifacts
+*.log
+*.pid.txt
+*.out.txt
+*.err.log
+
+# Perch runtime
+.perch/
+
+# Secrets
+.env
+.env.*
+!.env.example
+racknerd-login.md
+
+# OS noise
+.DS_Store
+Thumbs.db
