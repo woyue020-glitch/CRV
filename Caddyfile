@@ -23,6 +23,14 @@ woyue.new.tg:8443 {
 		file_server
 	}
 
+	# Admin review page for rename requests. handle (not handle_path) keeps the
+	# /review/ prefix, so rewrite it to the single review.html file.
+	handle /review/* {
+		root * /srv/site
+		rewrite * /review.html
+		file_server
+	}
+
 	# Root goes to the gallery. `redir` takes [<matcher>] <to> [<code>], so the
 	# matcher must be given explicitly; `redir /gallery/ 302` would match
 	# /gallery/ and redirect to the literal string "302".
@@ -33,6 +41,11 @@ woyue.new.tg:8443 {
 	# /gallery without the trailing slash
 	handle /gallery {
 		redir * /gallery/ 302
+	}
+
+	# /review without the trailing slash
+	handle /review {
+		redir * /review/ 302
 	}
 
 	# Everything else (Directus admin, auth, etc.) goes to Directus

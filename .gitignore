@@ -5,7 +5,9 @@
 
 # Runtime data
 database/
-extensions/
+# extensions/ holds runtime-installed extensions; ours is source, so keep it
+extensions/*
+!extensions/rename-hooks/
 caddy_data/
 caddy_config/
 uploads/

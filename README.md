@@ -170,6 +170,81 @@ Notes that matter:
 With this in place, uploading a file in the File Library makes it appear in the
 gallery automatically.
 
+## Rename requests (申请改名)
+
+Gallery visitors can ask an admin to rename an item; admins approve in bulk.
+
+**Collection `rename_requests`**
+
+| Field | Type | Notes |
+|---|---|---|
+| `item` | M2O → `items` | the item to rename |
+| `current_title` | string | snapshot of `items.title` at submit time |
+| `requested_title` | string | the requested new title |
+| `reason` | text | optional |
+| `status` | string | `pending` / `approved` / `rejected`, default `pending` |
+| `created_at` | timestamp | `date-created`; list sort field |
+| `decided_at` | timestamp | set by the hook when a decision is applied |
+| `decided_by` | uuid | set by the hook (admin user id) |
+
+`decided_at` / `decided_by` deliberately have **no** `date-updated` /
+`user-updated` special: those auto-stamp on every write, which made the hook
+believe a request was already decided and skip the rename.
+
+**Permissions (viewer policy)**
+
+`rename_requests` has `create` only, `fields: ["*"]` (Directus 12 rejects
+narrowed field lists as a paid feature). No read/update/delete, so the gallery
+cannot list other people's requests or change a status. Because the client
+could send `status: "approved"` on create, the hook forces it back to
+`pending`.
+
+**Hook extension `extensions/rename-hooks/`**
+
+Flow `exec` operations run in isolated-vm and receive only `data` — no
+`services`, no `getSchema` — so a Run Script cannot touch the database. The
+logic lives in a hook instead:
+
+- `filter('rename_requests.items.create')` — forces `status = pending`, clears
+  `decided_at` / `decided_by`, and snapshots `current_title` from the item.
+- `action('rename_requests.items.update')` — for each key: if `status` is
+  `approved` and `requested_title` differs from `items.title`, update the
+  item; then stamp `decided_at` and `decided_by`. Idempotent (skips rows that
+  already have `decided_at`). Handles both `meta.key` and `meta.keys`, so a
+  batch edit renames every selected row.
+
+**Gallery UI**
+
+The detail dialog has a 「申请改名」 button that opens an inline form (new
+title, optional reason). It posts to `/items/rename_requests`. The viewer token
+has no read permission, so the response is `204` with no body; the form shows
+「已提交，等待管理员审核」 and remembers the item in `localStorage` (the button
+then reads 「已申请改名」). That local flag is a convenience only — it cannot
+see server state.
+
+**Admin workflow**
+
+Open **`https://woyue.new.tg:8443/review/`** (the dedicated review page) and
+sign in with the Directus admin account. It lists requests oldest-first, with
+a status filter (待审核 / 已通过 / 已拒绝 / 全部), a 全选 checkbox, and
+**通过选中** / **拒绝选中** buttons that PATCH every selected row in one call.
+The token is kept in `sessionStorage` only.
+
+The Directus admin app's own list also works (Content → Rename Requests, then
+tick rows and use the batch edit pencil), but its default layout hides the
+`status` column and the batch control is easy to miss, which is why the review
+page exists.
+
+Either way the hook renames each item and stamps the decision. `rejected`
+records the decision without touching the title.
+
+**Review page plumbing**
+
+`site/review.html` is served at `/review/` by Caddy (`handle /review/*` →
+`rewrite * /review.html`). It calls Directus directly at `/items/...` (not
+`/api/...`) so it uses the admin bearer token instead of the viewer token
+Caddy injects on `/api/*`. No extra Caddy route or token is needed.
+
 ## Routine operations
 
 ```bash

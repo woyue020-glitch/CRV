@@ -230,6 +230,31 @@ body {
   font-family: ui-monospace, monospace;
 }
 
+.rename-form {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.rename-label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0 4px; }
+.rename-label:first-child { margin-top: 0; }
+.rename-input {
+  width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  font-size: 15px;
+  font-family: inherit;
+  outline: none;
+}
+.rename-input:focus { border-color: var(--accent); }
+.rename-input:disabled { opacity: .55; }
+.rename-reason { resize: vertical; min-height: 44px; }
+.rename-row { display: flex; gap: 8px; margin-top: 12px; }
+
 .detail-nav {
   display: flex;
   justify-content: space-between;

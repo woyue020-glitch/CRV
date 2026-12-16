@@ -542,6 +542,107 @@ function buildTagEditor(item) {
   return wrap;
 }
 
+// ---- rename requests ---------------------------------------------------
+// The gallery token may only CREATE rename_requests rows (no read), so the
+// "already asked" state is remembered locally per item id.
+const RENAME_KEY = 'renameRequested:';
+const renameRequested = (id) => {
+  try { return localStorage.getItem(RENAME_KEY + id) === '1'; } catch (_) { return false; }
+};
+const markRenameRequested = (id) => {
+  try { localStorage.setItem(RENAME_KEY + id, '1'); } catch (_) {}
+};
+
+function buildRenameForm(item) {
+  const wrap = document.createElement('div');
+  wrap.className = 'rename-form';
+  wrap.hidden = true;
+
+  const titleLabel = document.createElement('label');
+  titleLabel.className = 'rename-label';
+  titleLabel.textContent = '新标题';
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.className = 'rename-input';
+  titleInput.maxLength = 200;
+  titleInput.value = item.title || '';
+  titleInput.setAttribute('aria-label', '新标题');
+
+  const reasonLabel = document.createElement('label');
+  reasonLabel.className = 'rename-label';
+  reasonLabel.textContent = '理由（可选）';
+  const reasonInput = document.createElement('textarea');
+  reasonInput.className = 'rename-input rename-reason';
+  reasonInput.rows = 2;
+  reasonInput.maxLength = 500;
+  reasonInput.setAttribute('aria-label', '申请理由');
+
+  const row = document.createElement('div');
+  row.className = 'rename-row';
+  const submit = document.createElement('button');
+  submit.type = 'submit';
+  submit.className = 'nav-btn';
+  submit.textContent = '提交申请';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'nav-btn';
+  cancel.textContent = '取消';
+  row.append(submit, cancel);
+
+  const status = document.createElement('p');
+  status.className = 'tag-status';
+  status.setAttribute('aria-live', 'polite');
+  status.hidden = true;
+
+  const form = document.createElement('form');
+  form.append(titleLabel, titleInput, reasonLabel, reasonInput, row);
+  wrap.append(form, status);
+
+  const setStatus = (msg, isError) => {
+    status.textContent = msg || '';
+    status.hidden = !msg;
+    status.classList.toggle('error', !!isError);
+  };
+
+  cancel.onclick = () => {
+    wrap.hidden = true;
+    setStatus('');
+  };
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const requested = titleInput.value.trim();
+    const current = (item.title || '').trim();
+    if (!requested) { setStatus('新标题不能为空', true); titleInput.focus(); return; }
+    if (requested === current) { setStatus('新标题与当前标题相同', true); titleInput.focus(); return; }
+    if (requested.length > 200) { setStatus('新标题不能超过 200 字', true); return; }
+    submit.disabled = true;
+    cancel.disabled = true;
+    setStatus('提交中…');
+    try {
+      await requestJSON('POST', '/items/rename_requests', {
+        item: item.id,
+        current_title: current,
+        requested_title: requested,
+        reason: reasonInput.value.trim() || null,
+      });
+      markRenameRequested(item.id);
+      setStatus('已提交，等待管理员审核');
+      titleInput.disabled = true;
+      reasonInput.disabled = true;
+      submit.disabled = true;
+      cancel.textContent = '关闭';
+      cancel.disabled = false;
+    } catch (err) {
+      submit.disabled = false;
+      cancel.disabled = false;
+      setStatus(`提交失败：${err.message}`, true);
+    }
+  });
+
+  return { wrap, titleInput };
+}
+
 function cleanupDetailMedia() {
   const body = $('#detail-body');
   const vid = body.querySelector('video');
@@ -651,7 +752,18 @@ function openDetail(item) {
     }
   };
   actions.appendChild(share);
+
+  const rename = buildRenameForm(item);
+  const renameBtn = document.createElement('button');
+  renameBtn.className = 'nav-btn';
+  renameBtn.textContent = renameRequested(item.id) ? '已申请改名' : '申请改名';
+  renameBtn.onclick = () => {
+    rename.wrap.hidden = !rename.wrap.hidden;
+    if (!rename.wrap.hidden) rename.titleInput.focus();
+  };
+  actions.appendChild(renameBtn);
   body.appendChild(actions);
+  body.appendChild(rename.wrap);
 
   // Prev / next, like Telegram's media viewer.
   const nav = document.createElement('div');
