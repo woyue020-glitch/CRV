@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Media Library</title>
+<link rel="stylesheet" href="/gallery/styles.css?v=8">
+</head>
+<body>
+<header class="topbar">
+  <h1>Media Library</h1>
+  <input id="search" type="search" placeholder="搜索标题、备注或标签…" autocomplete="off">
+</header>
+
+<nav id="tags" class="tags" aria-label="标签筛选"></nav>
+
+<main id="grid" class="grid" aria-live="polite"></main>
+
+<p id="empty" class="empty" hidden>没有匹配的条目。</p>
+
+<dialog id="detail" class="detail">
+  <button class="close" id="close" aria-label="关闭">×</button>
+  <div id="detail-body"></div>
+</dialog>
+
+<script src="/gallery/app.js?v=8"></script>
+</body>
+</html>

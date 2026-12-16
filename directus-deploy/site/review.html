@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>改名申请审核</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262b36;
+    --text: #e6e9ef; --muted: #8b93a7; --accent: #6b8afd;
+    --ok: #4cc38a; --bad: #f07a7a; --warn: #f5c451;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 16px 24px; border-bottom: 1px solid var(--line);
+    position: sticky; top: 0; background: rgba(15,17,21,.94);
+    backdrop-filter: blur(8px); z-index: 10;
+  }
+  h1 { font-size: 17px; margin: 0; font-weight: 600; white-space: nowrap; }
+  .spacer { margin-left: auto; }
+  button, select, input {
+    font: inherit; color: var(--text);
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 7px 11px; outline: none;
+  }
+  button { cursor: pointer; font-size: 13px; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #0b0d12; font-weight: 600; }
+  button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+  button.danger:hover:not(:disabled) { border-color: var(--bad); color: var(--bad); }
+  input:focus, select:focus { border-color: var(--accent); }
+
+  #login {
+    max-width: 380px; margin: 80px auto; padding: 26px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  }
+  #login h2 { margin: 0 0 16px; font-size: 16px; }
+  #login label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+  #login input { width: 100%; }
+  #login button { width: 100%; margin-top: 18px; padding: 9px; }
+  .err { color: var(--bad); font-size: 13px; margin-top: 10px; min-height: 18px; }
+
+  .wrap { padding: 18px 24px 40px; }
+  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .count { color: var(--muted); font-size: 13px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; white-space: nowrap; }
+  tr:hover td { background: rgba(107,138,253,.05); }
+  td.title { max-width: 340px; overflow-wrap: anywhere; }
+  td.old { color: var(--muted); max-width: 280px; overflow-wrap: anywhere; }
+  td.reason { color: var(--muted); max-width: 220px; overflow-wrap: anywhere; }
+  td.when { white-space: nowrap; color: var(--muted); font-size: 13px; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; border: 1px solid; white-space: nowrap; }
+  .pill.pending { color: var(--warn); border-color: rgba(245,196,81,.45); background: rgba(245,196,81,.08); }
+  .pill.approved { color: var(--ok); border-color: rgba(76,195,138,.45); background: rgba(76,195,138,.08); }
+  .pill.rejected { color: var(--bad); border-color: rgba(240,122,122,.45); background: rgba(240,122,122,.08); }
+  .empty { padding: 40px 4px; color: var(--muted); }
+  .toast { font-size: 13px; color: var(--muted); }
+  .toast.ok { color: var(--ok); }
+  .toast.bad { color: var(--bad); }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+  @media (max-width: 700px) {
+    .wrap { padding: 12px 12px 32px; }
+    th, td { padding: 8px; }
+    td.old, td.reason { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <h2>改名申请审核 · 管理员登录</h2>
+  <form id="login-form">
+    <label for="email">邮箱</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">密码</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button class="primary" type="submit">登录</button>
+    <div class="err" id="login-err"></div>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <h1>改名申请审核</h1>
+    <select id="filter" aria-label="状态筛选">
+      <option value="pending">待审核</option>
+      <option value="approved">已通过</option>
+      <option value="rejected">已拒绝</option>
+      <option value="">全部</option>
+    </select>
+    <button id="refresh">刷新</button>
+    <span class="spacer"></span>
+    <span class="toast" id="toast" aria-live="polite"></span>
+    <button id="logout">退出</button>
+  </header>
+
+  <div class="wrap">
+    <div class="bar">
+      <label class="count"><input type="checkbox" id="select-all"> 全选</label>
+      <span class="count" id="count"></span>
+      <span class="spacer"></span>
+      <button class="primary" id="approve" disabled>通过选中</button>
+      <button class="danger" id="reject" disabled>拒绝选中</button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:34px"></th>
+          <th>申请的新标题</th>
+          <th>原标题</th>
+          <th>理由</th>
+          <th>提交时间</th>
+          <th>状态</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="empty" id="empty" hidden>没有申请。</p>
+  </div>
+</div>
+
+<script>
+// Admin review page for rename_requests.
+// Calls Directus directly (same origin, no /api prefix) so the admin token
+// is used instead of the gallery's read-only viewer token that Caddy injects
+// on /api/*.
+const TOKEN_KEY = 'reviewToken';
+const $ = (s) => document.querySelector(s);
+
+let token = sessionStorage.getItem(TOKEN_KEY) || '';
+let rows = [];
+let selected = new Set();
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: {
+      Accept: 'application/json',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) {
+    const msg = (json && json.errors && json.errors[0] && json.errors[0].message) || `${res.status} ${res.statusText}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return json ? json.data : null;
+}
+
+const fmtTime = (iso) => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleString('zh-CN', { hour12: false });
+};
+
+function toast(msg, kind) {
+  const el = $('#toast');
+  el.textContent = msg || '';
+  el.className = 'toast' + (kind ? ' ' + kind : '');
+  if (msg) setTimeout(() => { if (el.textContent === msg) { el.textContent = ''; el.className = 'toast'; } }, 4000);
+}
+
+function syncButtons() {
+  const n = selected.size;
+  $('#approve').disabled = n === 0;
+  $('#reject').disabled = n === 0;
+  $('#count').textContent = rows.length ? `共 ${rows.length} 条，已选 ${n} 条` : '';
+  const all = $('#select-all');
+  all.checked = rows.length > 0 && n === rows.length;
+  all.indeterminate = n > 0 && n < rows.length;
+}
+
+function render() {
+  const tbody = $('#rows');
+  tbody.innerHTML = '';
+  $('#empty').hidden = rows.length > 0;
+
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+
+    const tdCheck = document.createElement('td');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = selected.has(r.id);
+    cb.setAttribute('aria-label', `选择申请 ${r.id}`);
+    cb.onchange = () => {
+      if (cb.checked) selected.add(r.id); else selected.delete(r.id);
+      syncButtons();
+    };
+    tdCheck.appendChild(cb);
+    tr.appendChild(tdCheck);
+
+    const tdNew = document.createElement('td');
+    tdNew.className = 'title';
+    tdNew.textContent = r.requested_title || '—';
+    tr.appendChild(tdNew);
+
+    const tdOld = document.createElement('td');
+    tdOld.className = 'old';
+    tdOld.textContent = r.current_title || '—';
+    tr.appendChild(tdOld);
+
+    const tdReason = document.createElement('td');
+    tdReason.className = 'reason';
+    tdReason.textContent = r.reason || '—';
+    tr.appendChild(tdReason);
+
+    const tdWhen = document.createElement('td');
+    tdWhen.className = 'when';
+    tdWhen.textContent = fmtTime(r.created_at);
+    tr.appendChild(tdWhen);
+
+    const tdStatus = document.createElement('td');
+    const pill = document.createElement('span');
+    pill.className = 'pill ' + (r.status || 'pending');
+    pill.textContent = r.status === 'approved' ? '已通过' : r.status === 'rejected' ? '已拒绝' : '待审核';
+    tdStatus.appendChild(pill);
+    tr.appendChild(tdStatus);
+
+    tbody.appendChild(tr);
+  }
+  syncButtons();
+}
+
+async function load() {
+  const status = $('#filter').value;
+  const q = status ? `&filter[status][_eq]=${encodeURIComponent(status)}` : '';
+  const data = await api('GET', `/items/rename_requests?fields=id,item,current_title,requested_title,reason,status,created_at,decided_at,decided_by&sort=created_at${q}&limit=-1`);
+  rows = data || [];
+  selected = new Set([...selected].filter((id) => rows.some((r) => r.id === id)));
+  render();
+}
+
+async function decide(status) {
+  const keys = [...selected];
+  if (!keys.length) return;
+  const label = status === 'approved' ? '通过' : '拒绝';
+  if (!confirm(`确认${label}选中的 ${keys.length} 条申请？`)) return;
+  $('#approve').disabled = true;
+  $('#reject').disabled = true;
+  toast('处理中…');
+  try {
+    await api('PATCH', '/items/rename_requests', { keys, data: { status } });
+    toast(`已${label} ${keys.length} 条`, 'ok');
+    selected.clear();
+    await load();
+  } catch (err) {
+    toast(`失败：${err.message}`, 'bad');
+    syncButtons();
+  }
+}
+
+function showLogin(msg) {
+  $('#app').hidden = true;
+  $('#login').hidden = false;
+  $('#login-err').textContent = msg || '';
+}
+
+function showApp() {
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  load().catch((err) => {
+    if (err.status === 401 || err.status === 403) { token = ''; sessionStorage.removeItem(TOKEN_KEY); showLogin('登录已过期，请重新登录'); }
+    else toast(`加载失败：${err.message}`, 'bad');
+  });
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#login-err').textContent = '';
+  try {
+    const data = await api('POST', '/auth/login', {
+      email: $('#email').value.trim(),
+      password: $('#password').value,
+    });
+    token = data.access_token;
+    sessionStorage.setItem(TOKEN_KEY, token);
+    $('#password').value = '';
+    showApp();
+  } catch (err) {
+    $('#login-err').textContent = '登录失败：' + err.message;
+  }
+});
+
+$('#refresh').onclick = () => load().catch((err) => toast(`加载失败：${err.message}`, 'bad'));
+$('#filter').onchange = () => { selected.clear(); load().catch((err) => toast(`加载失败：${err.message}`, 'bad')); };
+$('#select-all').onchange = (e) => {
+  if (e.target.checked) rows.forEach((r) => selected.add(r.id));
+  else selected.clear();
+  render();
+};
+$('#approve').onclick = () => decide('approved');
+$('#reject').onclick = () => decide('rejected');
+$('#logout').onclick = () => {
+  token = '';
+  sessionStorage.removeItem(TOKEN_KEY);
+  selected.clear();
+  showLogin('');
+};
+
+if (token) showApp(); else showLogin('');
+</script>
+</body>
+</html>

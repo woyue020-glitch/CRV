@@ -1,0 +1,73 @@
+services:
+  database:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40"]
+    environment:
+      POSTGRES_USER: directus
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: directus
+    volumes:
+      - ./database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U directus"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  directus:
+    image: directus/directus:12
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    # No "ports:" on purpose: only Caddy reaches it via the Docker network
+    volumes:
+      - ./extensions:/directus/extensions
+    environment:
+      KEY: ${KEY}
+      SECRET: ${SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      PUBLIC_URL: ${PUBLIC_URL}
+
+      DB_CLIENT: pg
+      DB_HOST: database
+      DB_PORT: 5432
+      DB_DATABASE: directus
+      DB_USER: directus
+      DB_PASSWORD: ${DB_PASSWORD}
+
+      # Store files in R2 via the S3 driver
+      STORAGE_LOCATIONS: r2
+      STORAGE_R2_DRIVER: s3
+      STORAGE_R2_KEY: ${R2_ACCESS_KEY_ID}
+      STORAGE_R2_SECRET: ${R2_SECRET_ACCESS_KEY}
+      STORAGE_R2_BUCKET: ${R2_BUCKET}
+      STORAGE_R2_REGION: auto
+      STORAGE_R2_ENDPOINT: https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+      STORAGE_R2_FORCE_PATH_STYLE: "true"
+
+      # Chunked, resumable uploads (8 MB pieces by default)
+      TUS_ENABLED: "true"
+
+      # Needed only if a browser frontend on another origin calls the API
+      # CORS_ENABLED: "true"
+      # CORS_ORIGIN: https://app.example.com
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "8443:8443"
+    environment:
+      # Read-only viewer token, injected into /api/* requests by Caddy.
+      VIEWER_TOKEN: ${VIEWER_TOKEN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv/site:ro
+      - ./caddy_data:/data
+      - ./caddy_config:/config
+    depends_on:
+      - directus

@@ -1,0 +1,8 @@
+# Shell scripts and configs must stay LF or they break on the Linux VPS.
+*.sh text eol=lf
+Caddyfile text eol=lf
+docker-compose.yml text eol=lf
+env.example text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+README.md text eol=lf

@@ -1,0 +1,55 @@
+{
+	email stephendu@foxmail.com
+	# Let's Encrypt rate-limits the shared parent domain new.tg (50 certs per
+	# 168h across every subdomain), so issue through ZeroSSL instead.
+	# Caddy generates the EAB credentials automatically from the email above.
+	acme_ca https://acme.zerossl.com/v2/DV90
+}
+
+woyue.new.tg:8443 {
+	# Public gallery API: strips /api and injects the read-only viewer token.
+	# The browser never sees the token.
+	handle /api/* {
+		uri strip_prefix /api
+		reverse_proxy directus:8055 {
+			header_up Authorization "Bearer {$VIEWER_TOKEN}"
+		}
+	}
+
+	# Static gallery frontend (handle_path strips /gallery so /gallery/app.js
+	# maps to /srv/site/app.js)
+	handle_path /gallery/* {
+		root * /srv/site
+		file_server
+	}
+
+	# Admin review page for rename requests. handle (not handle_path) keeps the
+	# /review/ prefix, so rewrite it to the single review.html file.
+	handle /review/* {
+		root * /srv/site
+		rewrite * /review.html
+		file_server
+	}
+
+	# Root goes to the gallery. `redir` takes [<matcher>] <to> [<code>], so the
+	# matcher must be given explicitly; `redir /gallery/ 302` would match
+	# /gallery/ and redirect to the literal string "302".
+	handle / {
+		redir * /gallery/ 302
+	}
+
+	# /gallery without the trailing slash
+	handle /gallery {
+		redir * /gallery/ 302
+	}
+
+	# /review without the trailing slash
+	handle /review {
+		redir * /review/ 302
+	}
+
+	# Everything else (Directus admin, auth, etc.) goes to Directus
+	handle {
+		reverse_proxy directus:8055
+	}
+}
