@@ -152,8 +152,12 @@ def _mime(path: Path) -> str:
 
 
 def upload_one(base: str, token: str, path: Path, chunk: int,
-               retries: int, verbose: bool = True) -> dict:
-    """Upload one file serially. Returns the Directus file record."""
+               retries: int, verbose: bool = True, on_progress=None) -> dict:
+    """Upload one file serially. Returns the Directus file record.
+
+    on_progress(offset, size) is called after each accepted chunk (used by the
+    local web UI to draw a progress bar).
+    """
     size = path.stat().st_size
     loc = tus_create(base, token, path, size)
     offset = 0
@@ -182,6 +186,11 @@ def upload_one(base: str, token: str, path: Path, chunk: int,
                 raise RuntimeError(f"server offset did not advance ({offset} -> {new_offset})")
             offset = new_offset
             attempts = 0
+            if on_progress:
+                try:
+                    on_progress(offset, size)
+                except Exception:
+                    pass
             if verbose:
                 pct = offset * 100.0 / size if size else 100.0
                 print(f"    {pct:5.1f}%  {offset}/{size}", end="\r", flush=True)
