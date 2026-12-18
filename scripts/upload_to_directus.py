@@ -143,6 +143,16 @@ class Gone(Exception):
     """The upload resource no longer exists (410) — restart from zero."""
 
 
+class Paused(Exception):
+    """Upload paused mid-file. Carries the tus URL + offset to resume from."""
+
+    def __init__(self, loc: str, offset: int, size: int):
+        super().__init__(f"paused at {offset}/{size}")
+        self.loc = loc
+        self.offset = offset
+        self.size = size
+
+
 def _mime(path: Path) -> str:
     ext = path.suffix.lower()
     return {".mp4": "video/mp4", ".mkv": "video/x-matroska", ".mov": "video/quicktime",
@@ -152,19 +162,38 @@ def _mime(path: Path) -> str:
 
 
 def upload_one(base: str, token: str, path: Path, chunk: int,
-               retries: int, verbose: bool = True, on_progress=None) -> dict:
+               retries: int, verbose: bool = True, on_progress=None,
+               resume: dict | None = None, should_pause=None) -> dict:
     """Upload one file serially. Returns the Directus file record.
 
     on_progress(offset, size) is called after each accepted chunk (used by the
     local web UI to draw a progress bar).
+    resume: {"loc": tus_url, "offset": bytes} from a previous pause. The server
+            offset is re-checked with HEAD; a 410 falls back to a fresh upload.
+    should_pause: callable checked after each chunk; when it returns True the
+            upload raises Paused(loc, offset, size) so it can be resumed later.
     """
     size = path.stat().st_size
-    loc = tus_create(base, token, path, size)
+    loc = None
     offset = 0
+    if resume and resume.get("loc"):
+        try:
+            offset = tus_offset(resume["loc"], token)
+            loc = resume["loc"]
+            if offset > size:
+                offset = 0
+                loc = None
+        except Exception:
+            offset = 0
+    if not loc:
+        loc = tus_create(base, token, path, size)
+        offset = 0
     attempts = 0
     last_err = ""
 
     while offset < size:
+        if should_pause and should_pause():
+            raise Paused(loc, offset, size)
         try:
             with path.open("rb") as fh:
                 fh.seek(offset)
@@ -194,6 +223,10 @@ def upload_one(base: str, token: str, path: Path, chunk: int,
             if verbose:
                 pct = offset * 100.0 / size if size else 100.0
                 print(f"    {pct:5.1f}%  {offset}/{size}", end="\r", flush=True)
+            if should_pause and should_pause():
+                raise Paused(loc, offset, size)
+        except Paused:
+            raise
         except Gone:
             print("    resource gone (410), restarting from 0")
             loc = tus_create(base, token, path, size)

@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -31,16 +32,44 @@ import upload_to_directus as up  # noqa: E402
 ROOT = Path(r"D:\PARK\CRVedio")
 STATE = {
     "running": False,
+    "paused": False,
     "queue": [],          # [{path, name, size, status, offset, id, error}]
     "current": None,
     "started": None,
     "finished": None,
     "log": [],
+    "concurrency": 2,     # parallel uploads for small files
+    "big_mb": 50,         # files >= this size upload alone, serially
 }
 LOCK = threading.Lock()
 STOP = threading.Event()
+PAUSE = threading.Event()
+
+# Resume state survives a restart: rel -> {loc, offset, size}
+RESUME_FILE = Path(__file__).with_name(".upload_resume.json")
+RESUME: dict[str, dict] = {}
+RESUME_LOCK = threading.Lock()
 
 VIDEO_EXT = up.VIDEO_EXT
+
+
+def load_resume() -> None:
+    global RESUME
+    try:
+        RESUME = json.loads(RESUME_FILE.read_text(encoding="utf-8"))
+        if not isinstance(RESUME, dict):
+            RESUME = {}
+    except Exception:
+        RESUME = {}
+
+
+def save_resume() -> None:
+    try:
+        with RESUME_LOCK:
+            RESUME_FILE.write_text(json.dumps(RESUME, ensure_ascii=False, indent=1),
+                                   encoding="utf-8")
+    except Exception:
+        pass
 
 
 # ------------------------------------------------------------------ helpers --
@@ -106,52 +135,101 @@ def collect_videos(rel: str) -> list[dict]:
 
 # ------------------------------------------------------------------ upload ---
 
-def run_queue(entries: list[dict]) -> None:
-    base, email, password = up.resolve_config()
-    token = up.login(base, email, password)
-    existing = up.dedupe_index(up.list_files(base, token))
-    chunk = up.CHUNK_DEFAULT
-
-    for i, e in enumerate(entries):
-        if STOP.is_set():
-            break
-        path = resolve_rel(e["rel"])
-        key = (path.name, path.stat().st_size)
-        with LOCK:
-            STATE["current"] = i
-            STATE["queue"][i]["status"] = "checking"
-        if key in existing:
-            with LOCK:
-                STATE["queue"][i]["status"] = "skipped"
-                STATE["log"].append(f"skip  {path.name}  (already in library)")
-            continue
-        with LOCK:
-            STATE["queue"][i]["status"] = "uploading"
-            STATE["log"].append(f"start {path.name}")
-
-        def on_progress(off, size, idx=i):
-            with LOCK:
-                STATE["queue"][idx]["offset"] = off
-
-        try:
-            rec = up.upload_one(base, token, path, chunk, 5,
-                                verbose=False, on_progress=on_progress)
-            fid = rec.get("id")
-            with LOCK:
-                STATE["queue"][i]["status"] = "done"
-                STATE["queue"][i]["id"] = fid
-                STATE["queue"][i]["offset"] = path.stat().st_size
-                STATE["log"].append(f"done  {fid}  {path.name}")
-            existing[key] = rec
-        except Exception as exc:
-            with LOCK:
-                STATE["queue"][i]["status"] = "failed"
-                STATE["queue"][i]["error"] = str(exc)[:300]
-                STATE["log"].append(f"FAIL  {path.name}: {str(exc)[:200]}")
-
+def _upload_entry(base: str, token: str, i: int, existing: dict) -> None:
+    """Upload one queue entry. Runs in a worker thread for small files."""
+    e = STATE["queue"][i]
+    path = resolve_rel(e["rel"])
+    key = (path.name, path.stat().st_size)
     with LOCK:
-        STATE["running"] = False
-        STATE["finished"] = time.time()
+        STATE["queue"][i]["status"] = "checking"
+    if key in existing:
+        with LOCK:
+            STATE["queue"][i]["status"] = "skipped"
+            STATE["log"].append(f"skip  {path.name}  (already in library)")
+        return
+    with LOCK:
+        STATE["queue"][i]["status"] = "uploading"
+        STATE["log"].append(f"start {path.name}")
+
+    def on_progress(off, size, idx=i):
+        with LOCK:
+            STATE["queue"][idx]["offset"] = off
+
+    resume = RESUME.get(e["rel"])
+    try:
+        rec = up.upload_one(base, token, path, up.CHUNK_DEFAULT, 5,
+                            verbose=False, on_progress=on_progress,
+                            resume=resume, should_pause=PAUSE.is_set)
+        fid = rec.get("id")
+        with LOCK:
+            STATE["queue"][i]["status"] = "done"
+            STATE["queue"][i]["id"] = fid
+            STATE["queue"][i]["offset"] = path.stat().st_size
+            STATE["log"].append(f"done  {fid}  {path.name}")
+        existing[key] = rec
+        with RESUME_LOCK:
+            RESUME.pop(e["rel"], None)
+        save_resume()
+    except up.Paused as p:
+        with LOCK:
+            STATE["queue"][i]["status"] = "paused"
+            STATE["queue"][i]["offset"] = p.offset
+            STATE["log"].append(f"paused  {path.name}  at {p.offset}/{p.size}")
+        with RESUME_LOCK:
+            RESUME[e["rel"]] = {"loc": p.loc, "offset": p.offset, "size": p.size}
+        save_resume()
+    except Exception as exc:
+        with LOCK:
+            STATE["queue"][i]["status"] = "failed"
+            STATE["queue"][i]["error"] = str(exc)[:300]
+            STATE["log"].append(f"FAIL  {path.name}: {str(exc)[:200]}")
+
+
+def run_queue(entries: list[dict]) -> None:
+    pool = None
+    try:
+        base, email, password = up.resolve_config()
+        token = up.login(base, email, password)
+        existing = up.dedupe_index(up.list_files(base, token))
+        big = STATE["big_mb"] * 1024 * 1024
+        workers = max(1, int(STATE["concurrency"]))
+        pool = ThreadPoolExecutor(max_workers=workers)
+        futures = []
+
+        for i, e in enumerate(entries):
+            if STOP.is_set() or PAUSE.is_set():
+                break
+            if STATE["queue"][i]["status"] in ("done", "skipped"):
+                continue
+            size = STATE["queue"][i]["size"]
+            if size >= big:
+                # Big files go alone: wait for any small-file workers first.
+                for f in futures:
+                    f.result()
+                futures = []
+                with LOCK:
+                    STATE["current"] = i
+                _upload_entry(base, token, i, existing)
+            else:
+                with LOCK:
+                    STATE["current"] = i
+                futures.append(pool.submit(_upload_entry, base, token, i, existing))
+
+        for f in futures:
+            try:
+                f.result()
+            except Exception:
+                pass
+    except Exception as exc:
+        with LOCK:
+            STATE["log"].append(f"ERROR in run_queue: {str(exc)[:200]}")
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True)
+        with LOCK:
+            STATE["running"] = False
+            STATE["paused"] = PAUSE.is_set()
+            STATE["finished"] = time.time()
 
 
 # ------------------------------------------------------------------ server ---
@@ -198,6 +276,7 @@ PAGE = r"""<!doctype html>
   .st { font-size:11px; padding:1px 6px; border-radius:4px; background:#222733; color:var(--muted); }
   .st.uploading { color:var(--accent); } .st.done { color:var(--ok); }
   .st.failed { color:var(--bad); } .st.skipped { color:var(--warn); }
+  .st.paused { color:var(--warn); }
   .log { font:11px/1.5 ui-monospace,Consolas,monospace; color:var(--muted); white-space:pre-wrap;
          margin-top:12px; max-height:180px; overflow:auto; }
   .empty { color:var(--muted); padding:20px 10px; }
@@ -223,6 +302,8 @@ PAGE = r"""<!doctype html>
   <aside class="right">
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
       <button class="btn" id="start">开始上传</button>
+      <button class="btn ghost" id="pause">暂停</button>
+      <button class="btn ghost" id="resume">继续</button>
       <button class="btn ghost" id="stop">停止</button>
       <button class="btn ghost" id="reset">清空队列</button>
     </div>
@@ -339,6 +420,12 @@ async function startUpload() {
   startPolling();
 }
 $('#stop').onclick = () => api('/api/stop', { method:'POST' });
+$('#pause').onclick = () => api('/api/pause', { method:'POST' });
+$('#resume').onclick = async () => {
+  const r = await api('/api/resume', { method:'POST' });
+  if (r.error) { alert(r.error); return; }
+  startPolling();
+};
 $('#reset').onclick = () => api('/api/reset', { method:'POST' }).then(renderQueue);
 $('#start').onclick = startUpload;
 
@@ -356,8 +443,9 @@ function renderQueue(s) {
   const done = q.filter(x => x.status === 'done').length;
   const fail = q.filter(x => x.status === 'failed').length;
   const skip = q.filter(x => x.status === 'skipped').length;
+  const paused = q.filter(x => x.status === 'paused').length;
   $('#summary').textContent = q.length
-    ? `${s.running ? '上传中' : '已停止'} · 完成 ${done} · 跳过 ${skip} · 失败 ${fail} / 共 ${q.length}`
+    ? `${s.running ? '上传中' : (s.paused ? '已暂停' : '已停止')} · 完成 ${done} · 跳过 ${skip} · 失败 ${fail}${paused ? ' · 暂停 ' + paused : ''} / 共 ${q.length}`
     : '队列为空';
   $('#queue').innerHTML = q.map((it, i) => {
     const pct = it.size ? Math.min(100, (it.offset || 0) * 100 / it.size) : 0;
@@ -432,23 +520,54 @@ class Handler(BaseHTTPRequestHandler):
                     if STATE["running"]:
                         self._json({"error": "already running"})
                         return
-                    STATE["running"] = True
-                    STATE["started"] = time.time()
-                    STATE["finished"] = None
-                    STATE["log"] = []
-                    STATE["queue"] = []
+                    # Resolve every path BEFORE flipping running=True, so a bad
+                    # path cannot leave the server stuck in a "running" state.
+                    queue = []
                     for f in files:
                         p = resolve_rel(f["rel"])
-                        STATE["queue"].append({
+                        queue.append({
                             "rel": f["rel"], "name": p.name,
                             "size": p.stat().st_size, "status": "pending",
                             "offset": 0, "id": None, "error": None,
                         })
+                    STATE["queue"] = queue
+                    STATE["running"] = True
+                    STATE["started"] = time.time()
+                    STATE["finished"] = None
+                    STATE["log"] = []
                 STOP.clear()
+                PAUSE.clear()
+                STATE["paused"] = False
+                threading.Thread(target=run_queue, args=(STATE["queue"],), daemon=True).start()
+                self._json({"ok": True})
+            elif u.path == "/api/pause":
+                PAUSE.set()
+                self._json({"ok": True})
+            elif u.path == "/api/resume":
+                with LOCK:
+                    if STATE["running"]:
+                        self._json({"error": "already running"})
+                        return
+                    # Re-queue only what did not finish; keep done/skipped.
+                    todo = [i for i, it in enumerate(STATE["queue"])
+                            if it["status"] in ("paused", "pending", "failed")]
+                    if not todo:
+                        self._json({"error": "nothing to resume"})
+                        return
+                    for i in todo:
+                        STATE["queue"][i]["status"] = "pending"
+                        STATE["queue"][i]["error"] = None
+                    STATE["running"] = True
+                    STATE["paused"] = False
+                    STATE["finished"] = None
+                    STATE["log"].append(f"resume  {len(todo)} file(s)")
+                STOP.clear()
+                PAUSE.clear()
                 threading.Thread(target=run_queue, args=(STATE["queue"],), daemon=True).start()
                 self._json({"ok": True})
             elif u.path == "/api/stop":
                 STOP.set()
+                PAUSE.clear()
                 self._json({"ok": True})
             elif u.path == "/api/reset":
                 with LOCK:
@@ -474,6 +593,7 @@ def main() -> int:
     ROOT = Path(args.root).resolve()
     if not ROOT.is_dir():
         sys.exit(f"root not found: {ROOT}")
+    load_resume()
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"upload UI: http://127.0.0.1:{args.port}   root={ROOT}")
     print("Ctrl+C to stop")

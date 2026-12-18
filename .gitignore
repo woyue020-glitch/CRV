@@ -27,6 +27,9 @@ racknerd-login.md
 __pycache__/
 *.pyc
 
+# Local upload resume state
+scripts/.upload_resume.json
+
 # OS noise
 .DS_Store
 Thumbs.db
