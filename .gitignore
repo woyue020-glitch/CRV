@@ -18,6 +18,10 @@ _未完成/
 !.env.example
 racknerd-login.md
 
+# Python bytecode
+__pycache__/
+*.pyc
+
 # OS noise
 .DS_Store
 Thumbs.db
