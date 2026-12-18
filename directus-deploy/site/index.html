@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Media Library</title>
-<link rel="stylesheet" href="/gallery/styles.css?v=8">
+<link rel="stylesheet" href="/gallery/styles.css?v=12">
 </head>
 <body>
 <header class="topbar">
@@ -13,7 +13,12 @@
   <input id="search" type="search" placeholder="搜索标题、备注或标签…" autocomplete="off">
 </header>
 
-<nav id="tags" class="tags" aria-label="标签筛选"></nav>
+<nav id="sections" class="sections" aria-label="分区"></nav>
+
+<div class="filterbar">
+  <div id="content-filter" class="segmented" role="group" aria-label="内容属性"></div>
+  <nav id="tags" class="tags" aria-label="标签筛选"></nav>
+</div>
 
 <main id="grid" class="grid" aria-live="polite"></main>
 
@@ -24,6 +29,6 @@
   <div id="detail-body"></div>
 </dialog>
 
-<script src="/gallery/app.js?v=8"></script>
+<script src="/gallery/app.js?v=12"></script>
 </body>
 </html>

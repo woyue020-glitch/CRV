@@ -5,7 +5,7 @@
 // items_tags junction rows, nothing else (see README "打标签").
 
 const API = '/api';
-const state = { items: [], tags: [], activeTag: null, query: '' };
+const state = { items: [], tags: [], sections: [], activeTag: null, query: '', section: null, content: 'all' };
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -70,7 +70,9 @@ function captureFrame(url) {
     const v = document.createElement('video');
     v.muted = true;
     v.playsInline = true;
-    v.preload = 'auto';
+    // 'metadata' only fetches the header (moov) — seeking then pulls just the
+    // bytes around the target frame. 'auto' would pull the whole file.
+    v.preload = 'metadata';
     v.crossOrigin = 'anonymous';
     let done = false;
     let timer = null;
@@ -80,7 +82,7 @@ function captureFrame(url) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      v.onloadeddata = v.onseeked = v.onerror = null;
+      v.onloadedmetadata = v.onloadeddata = v.onseeked = v.onerror = null;
       v.removeAttribute('src');
       v.load();
       resolve(result);
@@ -125,7 +127,9 @@ function captureFrame(url) {
     };
 
     v.onerror = () => finish(fallback);
-    v.onloadeddata = () => tryNext();
+    // With preload='metadata' the duration is known here; loadeddata would not
+    // fire until the decoder has pulled a frame, so drive the seek from here.
+    v.onloadedmetadata = () => tryNext();
     v.onseeked = () => {
       const bright = frameBrightness(v);
       if (bright === null) { finish(fallback); return; }
@@ -182,6 +186,21 @@ function tagNames(item) {
   return (item.tags || []).map((t) => t.tags_id && t.tags_id.name).filter(Boolean);
 }
 
+function sectionRef(item) {
+  return item.section && typeof item.section === 'object' ? item.section : null;
+}
+function sectionSlug(item) {
+  const s = sectionRef(item);
+  return s ? s.slug : null;
+}
+function sectionName(item) {
+  const s = sectionRef(item);
+  return s ? s.name : '';
+}
+function contentLabel(c) {
+  return c === 'sensitive' ? '非正常' : c === 'normal' ? '正常' : '未设置';
+}
+
 // Junction rows behind an item's tags: { junctionId, tagId, name }.
 // init() asks for tags.id (junction pk) and tags.tags_id.id/.name. Removing a
 // tag deletes its junction row, so the junction id is what deletion needs.
@@ -194,6 +213,8 @@ function tagEntries(item) {
 }
 
 function matches(item) {
+  if (state.section && sectionSlug(item) !== state.section) return false;
+  if (state.content !== 'all' && item.content !== state.content) return false;
   if (state.activeTag && !tagNames(item).includes(state.activeTag)) return false;
   if (!state.query) return true;
   const q = state.query.toLowerCase();
@@ -202,6 +223,80 @@ function matches(item) {
     (item.notes || '').toLowerCase().includes(q) ||
     tagNames(item).some((name) => name.toLowerCase().includes(q))
   );
+}
+
+// ---- sections + content filter -----------------------------------------
+// Tab counts ignore tag/search on purpose: a tab's number must match what
+// clicking it shows, and tags/search keep narrowing afterwards.
+function sectionCount(slug) {
+  return state.items.filter((i) =>
+    (!slug || sectionSlug(i) === slug) &&
+    (state.content === 'all' || i.content === state.content)
+  ).length;
+}
+
+// Keep ?section= and ?content= in the address bar so a filtered view can be
+// bookmarked or shared. replaceState: filtering must not spam the back button.
+function syncUrl() {
+  const params = new URLSearchParams(location.search);
+  if (state.section) params.set('section', state.section); else params.delete('section');
+  if (state.content !== 'all') params.set('content', state.content); else params.delete('content');
+  const qs = params.toString();
+  history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
+}
+
+function setContent(value) {
+  state.content = value;
+  // Keep the active section even if it becomes empty: its tab stays visible
+  // with a 0 count (renderSections never hides the active tab), so the view
+  // does not jump under the user's cursor.
+  syncUrl();
+  render();
+}
+
+function renderSections() {
+  const nav = $('#sections');
+  nav.innerHTML = '';
+  const entries = [{ slug: null, name: '全部' }].concat(
+    state.sections.map((s) => ({ slug: s.slug, name: s.name }))
+  );
+  for (const sec of entries) {
+    const count = sectionCount(sec.slug);
+    if (sec.slug !== null && count === 0 && state.section !== sec.slug) continue;
+    const b = document.createElement('button');
+    b.className = 'section-tab';
+    b.setAttribute('aria-pressed', String(state.section === sec.slug));
+    b.append(document.createTextNode(sec.name));
+    const n = document.createElement('span');
+    n.className = 'count';
+    n.textContent = String(count);
+    b.appendChild(n);
+    b.onclick = () => {
+      state.section = state.section === sec.slug ? null : sec.slug;
+      syncUrl();
+      render();
+    };
+    nav.appendChild(b);
+  }
+}
+
+const CONTENT_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'normal', label: '正常' },
+  { value: 'sensitive', label: '非正常' },
+];
+
+function renderContentFilter() {
+  const box = $('#content-filter');
+  box.innerHTML = '';
+  for (const opt of CONTENT_OPTIONS) {
+    const b = document.createElement('button');
+    b.className = 'seg';
+    b.textContent = opt.label;
+    b.setAttribute('aria-pressed', String(state.content === opt.value));
+    b.onclick = () => setContent(opt.value);
+    box.appendChild(b);
+  }
 }
 
 function renderTags() {
@@ -324,7 +419,7 @@ function renderGrid() {
         vid.playsInline = true;
         vid.preload = 'metadata';
         vid.className = 'thumb-video';
-        vid.onloadeddata = () => { try { vid.currentTime = 0.1; } catch (_) {} };
+        vid.onloadedmetadata = () => { try { vid.currentTime = 0.1; } catch (_) {} };
         vid.onerror = () => { vid.remove(); thumb.textContent = '无预览'; };
         thumb.textContent = '';
         thumb.appendChild(vid);
@@ -351,6 +446,15 @@ function renderGrid() {
       observeThumb(thumb, () => addThumbImg(thumb, cover, item.title));
     } else {
       thumb.textContent = '无预览';
+    }
+
+    // Section badge only makes sense in the "all" view.
+    const secName = sectionName(item);
+    if (state.section === null && secName) {
+      const badge = document.createElement('span');
+      badge.className = 'thumb-badge';
+      badge.textContent = secName;
+      thumb.appendChild(badge);
     }
 
     const body = document.createElement('div');
@@ -682,6 +786,8 @@ function openDetail(item) {
   const rows = [
     ['日期', item.date_added ? new Date(item.date_added).toLocaleString() : '—'],
     ['评分', item.rating != null ? String(item.rating) : '—'],
+    ['分区', sectionName(item) || '未分区'],
+    ['内容', contentLabel(item.content)],
   ];
   for (const [k, v] of rows) {
     const dt = document.createElement('dt');
@@ -805,25 +911,46 @@ document.addEventListener('keydown', (e) => {
 });
 
 function render() {
+  renderSections();
+  renderContentFilter();
   renderTags();
   renderGrid();
 }
 
 async function init() {
   try {
-    const [items, tags] = await Promise.all([
-      getJSON('/items/items?fields=id,title,rating,notes,date_added,thumb.id,thumb.type,duration,cover.id,cover.type,cover.filename_download,file.id,file.type,file.filename_download,tags.id,tags.tags_id.id,tags.tags_id.name&sort=-date_added&limit=-1'),
+    const [items, tags, sections] = await Promise.all([
+      getJSON('/items/items?fields=id,title,rating,notes,date_added,thumb.id,thumb.type,duration,cover.id,cover.type,cover.filename_download,file.id,file.type,file.filename_download,tags.id,tags.tags_id.id,tags.tags_id.name,section.id,section.name,section.slug,content&sort=-date_added&limit=-1'),
       getJSON('/items/tags?fields=id,name&sort=name&limit=-1'),
+      getJSON('/items/sections?fields=id,name,slug,sort&sort=sort&limit=-1'),
     ]);
     state.items = items || [];
     state.tags = tags || [];
+    state.sections = sections || [];
+
+    const params = new URLSearchParams(location.search);
+    const wantSection = params.get('section');
+    state.section = wantSection && state.sections.some((s) => s.slug === wantSection) ? wantSection : null;
+    const wantContent = params.get('content');
+    state.content = wantContent === 'normal' || wantContent === 'sensitive' ? wantContent : 'all';
     render();
 
-    // Deep link: /gallery/?item=<id> opens that item straight away.
-    const wanted = new URLSearchParams(location.search).get('item');
+    // Deep link: /gallery/?item=<id> opens that item straight away. If the
+    // URL's filters hide it, relax them so the item is shown.
+    const wanted = params.get('item');
     if (wanted) {
       const hit = state.items.find((i) => String(i.id) === wanted);
-      if (hit) openDetail(hit);
+      if (hit) {
+        if (!visibleItems().includes(hit)) {
+          state.section = null;
+          state.content = 'all';
+          state.activeTag = null;
+          state.query = '';
+          $('#search').value = '';
+          render();
+        }
+        openDetail(hit);
+      }
     }
   } catch (err) {
     const errEl = document.createElement('p');

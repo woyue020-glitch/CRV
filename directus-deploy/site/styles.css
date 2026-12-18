@@ -49,8 +49,74 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 14px 24px 4px;
+  padding: 0;
 }
+
+/* Section tabs (topic dimension) */
+.sections {
+  display: flex;
+  gap: 8px;
+  padding: 14px 24px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sections::-webkit-scrollbar { display: none; }
+.section-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  padding: 6px 4px;
+  font-size: 15px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.section-tab:hover { color: var(--text); }
+.section-tab[aria-pressed="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.section-tab .count {
+  font-size: 11px;
+  font-weight: 400;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 6px;
+  color: var(--muted);
+}
+.section-tab[aria-pressed="true"] .count { border-color: var(--accent); color: var(--accent); }
+
+/* Content filter + tags share one row */
+.filterbar {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 24px 0;
+}
+.filterbar .tags { flex: 1 1 300px; }
+.segmented {
+  display: inline-flex;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.seg {
+  background: var(--panel);
+  border: none;
+  color: var(--muted);
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.seg + .seg { border-left: 1px solid var(--line); }
+.seg[aria-pressed="true"] { background: var(--accent); color: #0b0d12; font-weight: 600; }
 
 .tag {
   background: var(--panel);
@@ -123,6 +189,19 @@ body {
   color: #fff;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  padding: 2px 6px;
+  border-radius: 5px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.thumb-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  background: rgba(0, 0, 0, .72);
+  color: #fff;
+  font-size: 11px;
   padding: 2px 6px;
   border-radius: 5px;
   line-height: 1.4;
@@ -288,7 +367,11 @@ body {
     margin-left: 0;
     font-size: 16px; /* prevent iOS Safari auto-zoom on focus */
   }
-  .tags { padding: 10px 16px 4px; gap: 6px; }
+  .tags { gap: 6px; }
+  .sections { padding: 10px 16px 0; gap: 4px; }
+  .section-tab { font-size: 14px; }
+  .filterbar { padding: 8px 16px 0; gap: 8px; }
+  .seg { padding: 5px 10px; }
   .tag { padding: 5px 10px; font-size: 12px; }
   .grid {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
