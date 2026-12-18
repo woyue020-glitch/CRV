@@ -189,7 +189,7 @@ def run_queue(entries: list[dict]) -> None:
     pool = None
     try:
         base, email, password = up.resolve_config()
-        token = up.login(base, email, password)
+        token = up.set_credentials(base, email, password)
         existing = up.dedupe_index(up.list_files(base, token))
         big = STATE["big_mb"] * 1024 * 1024
         workers = max(1, int(STATE["concurrency"]))

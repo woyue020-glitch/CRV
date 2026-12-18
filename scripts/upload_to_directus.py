@@ -28,6 +28,7 @@ import base64
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -75,6 +76,46 @@ def login(base: str, email: str, password: str) -> str:
     return r.json()["data"]["access_token"]
 
 
+# Directus access tokens expire (ACCESS_TOKEN_TTL default 15m). A long queue
+# outlives that, so keep the credentials around and re-login on a 401.
+_AUTH: dict[str, str | None] = {"base": None, "email": None, "password": None,
+                                "token": None}
+_AUTH_LOCK = threading.Lock()
+
+
+def set_credentials(base: str, email: str, password: str) -> str:
+    """Remember the credentials and return a fresh token."""
+    token = login(base, email, password)
+    with _AUTH_LOCK:
+        _AUTH.update(base=base, email=email, password=password, token=token)
+    return token
+
+
+def refresh_token() -> str | None:
+    """Re-login with the remembered credentials. Returns the new token."""
+    with _AUTH_LOCK:
+        base, email, password = _AUTH["base"], _AUTH["email"], _AUTH["password"]
+    if not (base and email and password):
+        return None
+    try:
+        token = login(base, email, password)
+    except Exception:
+        return None
+    with _AUTH_LOCK:
+        _AUTH["token"] = token
+    return token
+
+
+def _is_expired(r) -> bool:
+    """True on any 401: the access token expired or is no longer valid.
+
+    Directus answers TOKEN_EXPIRED for an expired token and INVALID_CREDENTIALS
+    for a malformed one. Either way a fresh login is the right next move, and
+    the caller retries exactly once, so a genuinely bad password still fails.
+    """
+    return r.status_code == 401
+
+
 def list_files(base: str, token: str) -> list[dict]:
     """Every file currently in the library (id, name, size, type)."""
     out: list[dict] = []
@@ -85,6 +126,15 @@ def list_files(base: str, token: str) -> list[dict]:
             params={"limit": 200, "page": page,
                     "fields": "id,filename_download,filesize,type"},
             headers={"Authorization": f"Bearer {token}"}, timeout=60)
+        if _is_expired(r):
+            new_token = refresh_token()
+            if new_token:
+                token = new_token
+                r = requests.get(
+                    f"{base}/files",
+                    params={"limit": 200, "page": page,
+                            "fields": "id,filename_download,filesize,type"},
+                    headers={"Authorization": f"Bearer {token}"}, timeout=60)
         r.raise_for_status()
         batch = r.json().get("data") or []
         out.extend(batch)
@@ -122,6 +172,15 @@ def tus_create(base: str, token: str, path: Path, size: int) -> str:
                  "Upload-Metadata": meta,
                  "Authorization": f"Bearer {token}"},
         timeout=120)
+    if _is_expired(r):
+        new_token = refresh_token()
+        if new_token:
+            r = requests.post(
+                f"{base}/files/tus",
+                headers={"Tus-Resumable": TUS_VERSION, "Upload-Length": str(size),
+                         "Upload-Metadata": meta,
+                         "Authorization": f"Bearer {new_token}"},
+                timeout=120)
     if r.status_code not in (200, 201):
         raise RuntimeError(f"tus create failed: {r.status_code} {r.text[:200]}")
     loc = r.headers.get("Location")
@@ -133,6 +192,12 @@ def tus_create(base: str, token: str, path: Path, size: int) -> str:
 def tus_offset(loc: str, token: str) -> int:
     r = requests.head(loc, headers={"Tus-Resumable": TUS_VERSION,
                                     "Authorization": f"Bearer {token}"}, timeout=60)
+    if _is_expired(r):
+        new_token = refresh_token()
+        if new_token:
+            r = requests.head(loc, headers={"Tus-Resumable": TUS_VERSION,
+                                            "Authorization": f"Bearer {new_token}"},
+                              timeout=60)
     if r.status_code == 410:
         raise Gone()
     r.raise_for_status()
@@ -206,6 +271,18 @@ def upload_one(base: str, token: str, path: Path, chunk: int,
                          "Content-Type": "application/offset+octet-stream",
                          "Authorization": f"Bearer {token}"},
                 timeout=(30, 300))
+            if _is_expired(r):
+                new_token = refresh_token()
+                if new_token:
+                    token = new_token
+                    r = requests.patch(
+                        loc,
+                        data=data,
+                        headers={"Tus-Resumable": TUS_VERSION,
+                                 "Upload-Offset": str(offset),
+                                 "Content-Type": "application/offset+octet-stream",
+                                 "Authorization": f"Bearer {token}"},
+                        timeout=(30, 300))
             if r.status_code == 410:
                 raise Gone()
             if r.status_code not in (200, 204):
